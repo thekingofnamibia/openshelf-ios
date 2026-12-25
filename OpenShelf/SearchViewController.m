@@ -16,6 +16,7 @@
 @property (nonatomic, strong) UILabel *emptyLabel;
 @property (nonatomic, assign) BOOL loading;
 @property (nonatomic, assign) BOOL hasSearched;
+@property (nonatomic, assign) NSUInteger searchSeq;
 
 @end
 
@@ -88,7 +89,7 @@
 - (void)startSearch:(NSString *)rawQuery {
     NSString *query = [(rawQuery ?: @"") stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (!query.length) {
-        self.emptyLabel.text = @"Type a title, an author or a keyword to search Project Gutenberg.";
+        self.emptyLabel.text = @"Type a title, an author or a keyword to search Gutenberg and Standard Ebooks.";
         return;
     }
 
@@ -98,6 +99,7 @@
     self.nextURL = nil;
     self.hasSearched = YES;
     self.loading = YES;
+    NSUInteger seq = ++self.searchSeq;
     [self.spinner startAnimating];
     [self.tableView reloadData];
     [self updateEmptyState];
@@ -106,7 +108,7 @@
     self.task = [[GBClient sharedClient] searchBooks:query
         handler:^(NSArray<GBBook *> *books, NSString *nextURL, NSError *error) {
             SearchViewController *strongSelf = weakSelf;
-            if (!strongSelf) return;
+            if (!strongSelf || seq != strongSelf.searchSeq) return;
             strongSelf.loading = NO;
             strongSelf.task = nil;
             if (error) {
@@ -125,6 +127,7 @@
     if (self.loading || !self.nextURL.length) return;
     NSString *urlString = self.nextURL;
     self.loading = YES;
+    NSUInteger seq = ++self.searchSeq;
     [self.spinner startAnimating];
     [self updateEmptyState];
     [self.tableView reloadData];
@@ -133,7 +136,7 @@
     self.task = [[GBClient sharedClient] fetchBooksAtURL:urlString
         handler:^(NSArray<GBBook *> *books, NSString *nextURL, NSError *error) {
             SearchViewController *strongSelf = weakSelf;
-            if (!strongSelf) return;
+            if (!strongSelf || seq != strongSelf.searchSeq) return;
             strongSelf.loading = NO;
             strongSelf.task = nil;
             if (error) {
@@ -160,7 +163,7 @@
         if (self.hasSearched) {
             self.emptyLabel.text = @"No books found.\nTry another title, author or keyword.";
         } else {
-            self.emptyLabel.text = @"Search Project Gutenberg for more than 70,000 free public-domain ebooks.";
+            self.emptyLabel.text = @"Search Project Gutenberg and Standard Ebooks for free public-domain ebooks.";
         }
     }
     self.tableView.separatorStyle = self.books.count ? UITableViewCellSeparatorStyleSingleLine : UITableViewCellSeparatorStyleNone;

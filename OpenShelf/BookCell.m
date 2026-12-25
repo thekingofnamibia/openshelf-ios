@@ -75,12 +75,10 @@ static NSCache *gCoverCache = nil;
     _authorLabel.text = book.authors;
 
     NSMutableArray *meta = [NSMutableArray array];
+    [meta addObject:(book.source == GBBookSourceStandardEbooks ? @"Standard Ebooks" : @"Gutenberg")];
     if (book.languages.length) [meta addObject:book.languages];
-    if (book.epubURLString.length) {
-        [meta addObject:@"EPUB"];
-    } else {
-        [meta addObject:@"No EPUB"];
-    }
+    BOOL hasEPUB = book.epubURLString.length > 0 || book.bookPageURLString.length > 0;
+    [meta addObject:hasEPUB ? @"EPUB" : @"No EPUB"];
     if (book.downloadCount > 0) {
         if (book.downloadCount >= 1000) {
             [meta addObject:[NSString stringWithFormat:@"%.1fk downloads", book.downloadCount / 1000.0]];

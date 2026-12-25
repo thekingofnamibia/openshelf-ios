@@ -29,8 +29,12 @@
 + (instancetype)bookWithDictionary:(NSDictionary *)dict {
     if (![dict isKindOfClass:[NSDictionary class]]) return nil;
     GBBook *book = [[GBBook alloc] init];
+    book.source = GBBookSourceGutenberg;
     id bookID = dict[@"id"];
-    if ([bookID isKindOfClass:[NSNumber class]]) book.bookID = bookID;
+    if ([bookID isKindOfClass:[NSNumber class]]) {
+        book.bookID = bookID;
+        book.identifier = [bookID stringValue];
+    }
 
     id title = dict[@"title"];
     book.title = ([title isKindOfClass:[NSString class]] && [(NSString *)title length]) ? title : @"Untitled";
@@ -84,6 +88,10 @@
     if ([downloads isKindOfClass:[NSNumber class]]) book.downloadCount = [downloads integerValue];
 
     return book;
+}
+
+- (NSString *)sourceName {
+    return self.source == GBBookSourceStandardEbooks ? @"Standard Ebooks" : @"Project Gutenberg";
 }
 
 @end

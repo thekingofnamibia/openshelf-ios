@@ -1,5 +1,6 @@
 #import "DetailViewController.h"
 #import "GBBook.h"
+#import "GBClient.h"
 #import "DownloadStore.h"
 #import "Style.h"
 
@@ -69,6 +70,7 @@
     self.metaLabel.numberOfLines = 1;
     self.metaLabel.textColor = OSSecondaryTextColor();
     NSMutableArray *meta = [NSMutableArray array];
+    [meta addObject:[self.book sourceName]];
     if (self.book.languages.length) [meta addObject:self.book.languages];
     if (self.book.downloadCount > 0) {
         [meta addObject:[NSString stringWithFormat:@"%ld downloads", (long)self.book.downloadCount]];
@@ -217,7 +219,11 @@
         self.mainButton.enabled = NO;
         self.mainButton.alpha = 0.55;
         [self.mainButton setTitle:@"Downloading…" forState:UIControlStateNormal];
-        self.statusLabel.text = @"Saving to your Library…";
+        if (self.book.source == GBBookSourceStandardEbooks && !self.book.epubURLString.length) {
+            self.statusLabel.text = @"Finding the download link…";
+        } else {
+            self.statusLabel.text = @"Saving to your Library…";
+        }
         [self.spinner startAnimating];
     } else if (downloaded) {
         self.mainButton.enabled = YES;
@@ -225,17 +231,17 @@
         [self.mainButton setTitle:@"Open EPUB" forState:UIControlStateNormal];
         self.statusLabel.text = @"Saved in Library. Open it in your reader app or share it.";
         [self.spinner stopAnimating];
-    } else if (!self.book.epubURLString.length) {
+    } else if (![self hasEPUB]) {
         self.mainButton.enabled = NO;
         self.mainButton.alpha = 0.55;
         [self.mainButton setTitle:@"No EPUB available" forState:UIControlStateNormal];
-        self.statusLabel.text = @"This title has no EPUB file on Project Gutenberg.";
+        self.statusLabel.text = @"This title has no EPUB file on its source.";
         [self.spinner stopAnimating];
     } else {
         self.mainButton.enabled = YES;
         self.mainButton.alpha = 1.0;
         [self.mainButton setTitle:@"Download EPUB" forState:UIControlStateNormal];
-        self.statusLabel.text = @"Free public-domain book from Project Gutenberg.";
+        self.statusLabel.text = [NSString stringWithFormat:@"Free public-domain book from %@.", [self.book sourceName]];
         [self.spinner stopAnimating];
     }
 
@@ -252,17 +258,49 @@
 
 #pragma mark - Actions
 
+- (BOOL)hasEPUB {
+    return self.book.epubURLString.length > 0 || self.book.bookPageURLString.length > 0;
+}
+
 - (void)mainButtonTapped {
     if (self.downloading) return;
     if ([DownloadStore isDownloaded:self.book]) {
         [self openCurrentFile];
         return;
     }
-    if (!self.book.epubURLString.length) return;
+    if (![self hasEPUB]) return;
     [self beginDownload];
 }
 
 - (void)beginDownload {
+    if (self.book.source == GBBookSourceStandardEbooks) {
+        // Standard Ebooks: always get a fresh download link first. The link has a
+        // short-lived token, so it is not reused after a failed try.
+        self.book.epubURLString = nil;
+        self.downloading = YES;
+        [self refreshState];
+        __weak typeof(self) weakSelf = self;
+        [[GBClient sharedClient] resolveEPUBForStandardEbooksBook:self.book
+            handler:^(NSString *epubURLString, NSError *error) {
+                DetailViewController *strongSelf = weakSelf;
+                if (!strongSelf) return;
+                if (error || !epubURLString.length) {
+                    strongSelf.downloading = NO;
+                    [strongSelf refreshState];
+                    [strongSelf showAlertTitle:@"Download Failed"
+                                       message:[NSString stringWithFormat:@"%@\nCheck your internet connection and try again.",
+                                                error.localizedDescription ?: @"No EPUB download link was found."]];
+                    return;
+                }
+                strongSelf.book.epubURLString = epubURLString;
+                [strongSelf startEPUBDownload];
+            }];
+        return;
+    }
+    [self startEPUBDownload];
+}
+
+- (void)startEPUBDownload {
     self.downloading = YES;
     [self refreshState];
 

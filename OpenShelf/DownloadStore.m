@@ -24,10 +24,18 @@
     return safe;
 }
 
++ (NSString *)prefixForBook:(GBBook *)book {
+    NSString *identifier = book.identifier;
+    if (!identifier.length) identifier = book.bookID ? [book.bookID stringValue] : @"book";
+    if (book.source == GBBookSourceStandardEbooks) {
+        return [@"se-" stringByAppendingString:identifier];
+    }
+    return identifier;
+}
+
 + (NSString *)fileNameForBook:(GBBook *)book {
     NSString *title = [self safeTitle:book.title ?: @"Book"];
-    NSString *identifier = book.bookID ? [book.bookID stringValue] : @"book";
-    return [NSString stringWithFormat:@"%@ - %@.epub", identifier, title];
+    return [NSString stringWithFormat:@"%@ - %@.epub", [self prefixForBook:book], title];
 }
 
 + (NSString *)pathForBook:(GBBook *)book {
@@ -75,13 +83,16 @@
     NSString *base = [fileName stringByDeletingPathExtension];
     NSRange dash = [base rangeOfString:@" - "];
     if (dash.location != NSNotFound && dash.location > 0) {
-        BOOL digits = YES;
         NSString *prefix = [base substringToIndex:dash.location];
-        for (NSUInteger i = 0; i < prefix.length; i++) {
-            unichar c = [prefix characterAtIndex:i];
-            if (c < '0' || c > '9') { digits = NO; break; }
+        BOOL knownPrefix = [prefix hasPrefix:@"se-"];
+        if (!knownPrefix) {
+            knownPrefix = YES;
+            for (NSUInteger i = 0; i < prefix.length; i++) {
+                unichar c = [prefix characterAtIndex:i];
+                if (c < '0' || c > '9') { knownPrefix = NO; break; }
+            }
         }
-        if (digits) return [base substringFromIndex:dash.location + dash.length];
+        if (knownPrefix) return [base substringFromIndex:dash.location + dash.length];
     }
     return base;
 }
