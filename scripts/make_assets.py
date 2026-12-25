@@ -4,7 +4,7 @@ Usage: python scripts/make_assets.py
 Needs Pillow (PIL).
 """
 from pathlib import Path
-from PIL import Image
+from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "assets" / "icon-1024.png"
@@ -37,7 +37,13 @@ NAVY = (28, 56, 84, 255)
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    icon = Image.open(SRC).convert("RGBA")
+    icon = Image.open(SRC).convert("RGB")
+    # The generated icon has white corners. Fill them with navy so the icon
+    # is a full square (iOS applies its own rounded mask) and the launch
+    # images have no white border.
+    for corner in [(0, 0), (icon.width - 1, 0), (0, icon.height - 1), (icon.width - 1, icon.height - 1)]:
+        ImageDraw.floodfill(icon, corner, NAVY[:3], thresh=45)
+    icon = icon.convert("RGBA")
     for name, size in ICONS.items():
         img = icon.resize((size, size), Image.LANCZOS)
         img.save(OUT / name)
