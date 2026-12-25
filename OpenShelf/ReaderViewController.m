@@ -58,6 +58,12 @@
 
 #pragma mark - Page layout script
 
+// WKWebView can load a local file with a read-access folder from iOS 9 on.
+// iOS 8 uses UIWebView for the reader.
+static BOOL OSWebViewCanLoadLocalFiles(void) {
+    return [[WKWebView class] instancesRespondToSelector:@selector(loadFileURL:allowingReadAccessToURL:)];
+}
+
 // Turns the chapter into pages that are one screen wide. The pages sit side by
 // side, so a finger drag moves the paper and the scroll view snaps to the next
 // page. Returns the page count.
@@ -131,11 +137,12 @@ static NSString *OSReaderLayoutScript(void) {
 
 #pragma mark - Reader
 
-@interface ReaderViewController () <WKNavigationDelegate, UIGestureRecognizerDelegate>
+@interface ReaderViewController () <WKNavigationDelegate, UIWebViewDelegate, UIGestureRecognizerDelegate>
 
 @property (nonatomic, copy) NSString *filePath;
 @property (nonatomic, copy) NSString *bookTitle;
 @property (nonatomic, strong) WKWebView *webView;
+@property (nonatomic, strong) UIWebView *legacyWebView;
 @property (nonatomic, strong) UIToolbar *toolbar;
 @property (nonatomic, strong) UIBarButtonItem *prevItem;
 @property (nonatomic, strong) UIBarButtonItem *nextItem;
@@ -174,9 +181,17 @@ static NSString *OSReaderLayoutScript(void) {
 
 - (void)dealloc {
     @try {
-        [self.webView.scrollView removeObserver:self forKeyPath:@"contentOffset"];
+        [[self pageScrollView] removeObserver:self forKeyPath:@"contentOffset"];
     } @catch (NSException *exception) {
     }
+}
+
+- (UIView *)pageContentView {
+    return self.webView ? (UIView *)self.webView : (UIView *)self.legacyWebView;
+}
+
+- (UIScrollView *)pageScrollView {
+    return self.webView ? self.webView.scrollView : self.legacyWebView.scrollView;
 }
 
 - (void)viewDidLoad {
@@ -185,13 +200,23 @@ static NSString *OSReaderLayoutScript(void) {
     self.view.backgroundColor = OSReaderPageColor(self.theme);
     self.title = self.bookTitle ?: @"Read";
 
-    WKWebViewConfiguration *configuration = [[WKWebViewConfiguration alloc] init];
-    self.webView = [[WKWebView alloc] initWithFrame:CGRectZero configuration:configuration];
-    self.webView.navigationDelegate = self;
-    self.webView.backgroundColor = OSReaderPageColor(self.theme);
-    self.webView.opaque = YES;
-    self.webView.hidden = YES;
-    [self.view addSubview:self.webView];
+    if (OSWebViewCanLoadLocalFiles()) {
+        WKWebViewConfiguration *configuration = [[WKWebViewConfiguration alloc] init];
+        self.webView = [[WKWebView alloc] initWithFrame:CGRectZero configuration:configuration];
+        self.webView.navigationDelegate = self;
+        self.webView.backgroundColor = OSReaderPageColor(self.theme);
+        self.webView.opaque = YES;
+        self.webView.hidden = YES;
+        [self.view addSubview:self.webView];
+    } else {
+        self.legacyWebView = [[UIWebView alloc] initWithFrame:CGRectZero];
+        self.legacyWebView.delegate = self;
+        self.legacyWebView.backgroundColor = OSReaderPageColor(self.theme);
+        self.legacyWebView.opaque = YES;
+        self.legacyWebView.scalesPageToFit = NO;
+        self.legacyWebView.hidden = YES;
+        [self.view addSubview:self.legacyWebView];
+    }
 
     self.toolbar = [[UIToolbar alloc] initWithFrame:CGRectZero];
     self.toolbar.tintColor = OSInkColor();
@@ -234,7 +259,7 @@ static NSString *OSReaderLayoutScript(void) {
 }
 
 - (void)setupPageScrolling {
-    UIScrollView *scrollView = self.webView.scrollView;
+    UIScrollView *scrollView = [self pageScrollView];
     scrollView.pagingEnabled = YES;
     scrollView.bounces = YES;
     scrollView.alwaysBounceHorizontal = YES;
@@ -275,7 +300,7 @@ static NSString *OSReaderLayoutScript(void) {
     tap.numberOfTapsRequired = 1;
     tap.cancelsTouchesInView = NO;
     tap.delegate = self;
-    [self.webView addGestureRecognizer:tap];
+    [[self pageContentView] addGestureRecognizer:tap];
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
@@ -288,10 +313,11 @@ static NSString *OSReaderLayoutScript(void) {
     CGRect bounds = self.view.bounds;
     CGFloat barHeight = self.chromeHidden ? 0.0 : 44.0;
     CGRect webFrame = CGRectMake(0.0, 0.0, bounds.size.width, MAX(1.0, bounds.size.height - barHeight));
-    BOOL sizeChanged = !CGSizeEqualToSize(webFrame.size, self.webView.bounds.size);
+    UIView *pageView = [self pageContentView];
+    BOOL sizeChanged = !CGSizeEqualToSize(webFrame.size, pageView.bounds.size);
     if (sizeChanged) self.busy = YES;
 
-    self.webView.frame = webFrame;
+    pageView.frame = webFrame;
     self.toolbar.hidden = self.chromeHidden;
     self.toolbar.frame = CGRectMake(0.0, bounds.size.height - barHeight, bounds.size.width, barHeight);
 
@@ -306,7 +332,7 @@ static NSString *OSReaderLayoutScript(void) {
     self.loadingLabel.frame = CGRectMake(20.0, centerY + 4.0, bounds.size.width - 40.0, 24.0);
 
     if (sizeChanged) {
-        if (self.book && self.pageCount > 0 && !self.webView.hidden) {
+        if (self.book && self.pageCount > 0 && !pageView.hidden) {
             NSInteger keep = self.currentPage;
             __weak typeof(self) weakSelf = self;
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -348,7 +374,7 @@ static NSString *OSReaderLayoutScript(void) {
             NSInteger saved = [[NSUserDefaults standardUserDefaults] integerForKey:[strongSelf positionKey]];
             if (saved < 0 || saved >= (NSInteger)book.chapters.count) saved = 0;
             strongSelf.currentIndex = saved;
-            strongSelf.webView.hidden = NO;
+            [strongSelf pageContentView].hidden = NO;
             strongSelf.loadingLabel.hidden = YES;
             strongSelf.spinner.hidden = YES;
             [strongSelf loadCurrentChapter];
@@ -383,12 +409,16 @@ static NSString *OSReaderLayoutScript(void) {
     self.busy = YES;
     self.pageCount = 0;
     self.currentPage = 0;
-    [self.webView.scrollView setContentOffset:CGPointZero animated:NO];
+    [[self pageScrollView] setContentOffset:CGPointZero animated:NO];
     [self updateShadows];
     EPUBChapter *chapter = self.book.chapters[(NSUInteger)self.currentIndex];
     NSURL *fileURL = [NSURL fileURLWithPath:chapter.filePath];
-    NSURL *rootURL = [NSURL fileURLWithPath:self.book.directory];
-    [self.webView loadFileURL:fileURL allowingReadAccessToURL:rootURL];
+    if (self.webView) {
+        NSURL *rootURL = [NSURL fileURLWithPath:self.book.directory];
+        [self.webView loadFileURL:fileURL allowingReadAccessToURL:rootURL];
+    } else {
+        [self.legacyWebView loadRequest:[NSURLRequest requestWithURL:fileURL]];
+    }
     [self updateChrome];
     [self savePosition];
 }
@@ -421,10 +451,31 @@ static NSString *OSReaderLayoutScript(void) {
 
 #pragma mark - Pagination
 
+// Runs JavaScript in the page view. UIWebView only runs it on the main thread
+// and returns a string, so the result is passed to the same block.
+- (void)evaluateReaderScript:(NSString *)script completion:(void (^)(id result))completion {
+    if (self.webView) {
+        [self.webView evaluateJavaScript:script completionHandler:^(id result, NSError *error) {
+            if (completion) completion(result);
+        }];
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        ReaderViewController *strongSelf = weakSelf;
+        if (!strongSelf) {
+            if (completion) completion(nil);
+            return;
+        }
+        NSString *result = [strongSelf.legacyWebView stringByEvaluatingJavaScriptFromString:script];
+        if (completion) completion(result);
+    });
+}
+
 - (void)applyReaderLayoutToPage:(NSInteger)wantedPage completion:(void (^)(void))completion {
     NSString *theme = self.theme ?: @"light";
     __weak typeof(self) weakSelf = self;
-    [self.webView evaluateJavaScript:OSReaderLayoutScript() completionHandler:^(id scriptResult, NSError *scriptError) {
+    [self evaluateReaderScript:OSReaderLayoutScript() completion:^(id scriptResult) {
         ReaderViewController *strongSelf = weakSelf;
         if (!strongSelf) {
             if (completion) completion();
@@ -432,7 +483,7 @@ static NSString *OSReaderLayoutScript(void) {
         }
         NSString *call = [NSString stringWithFormat:@"window.OSReaderLayout ? OSReaderLayout('%@', %.2f) : 0",
                           theme, strongSelf.zoom];
-        [strongSelf.webView evaluateJavaScript:call completionHandler:^(id result, NSError *error) {
+        [strongSelf evaluateReaderScript:call completion:^(id result) {
             ReaderViewController *again = weakSelf;
             if (!again) {
                 if (completion) completion();
@@ -443,14 +494,14 @@ static NSString *OSReaderLayoutScript(void) {
             again.pageCount = pages;
             NSInteger page = MAX(0, MIN(wantedPage, pages - 1));
             again.currentPage = page;
-            UIScrollView *scrollView = again.webView.scrollView;
+            UIScrollView *scrollView = [again pageScrollView];
             [scrollView setContentOffset:CGPointMake(page * scrollView.bounds.size.width, 0.0) animated:NO];
             [again updateShadows];
             // WebKit may update the content size a moment after the layout.
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 ReaderViewController *late = weakSelf;
                 if (!late || late.pageCount < 1) return;
-                UIScrollView *lateScroll = late.webView.scrollView;
+                UIScrollView *lateScroll = [late pageScrollView];
                 NSInteger safePage = MAX(0, MIN(page, late.pageCount - 1));
                 [lateScroll setContentOffset:CGPointMake(safePage * lateScroll.bounds.size.width, 0.0) animated:NO];
                 [late updateShadows];
@@ -461,11 +512,11 @@ static NSString *OSReaderLayoutScript(void) {
 }
 
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
-    if (object != self.webView.scrollView) return;
+    if (object != [self pageScrollView]) return;
     if (self.busy) return;
-    if (!self.book || self.pageCount <= 0 || self.webView.hidden) return;
+    if (!self.book || self.pageCount <= 0 || [self pageContentView].hidden) return;
 
-    UIScrollView *scrollView = self.webView.scrollView;
+    UIScrollView *scrollView = [self pageScrollView];
     CGFloat width = scrollView.bounds.size.width;
     if (width <= 0.0) return;
     CGFloat x = scrollView.contentOffset.x;
@@ -488,8 +539,8 @@ static NSString *OSReaderLayoutScript(void) {
 }
 
 - (void)updateShadows {
-    UIScrollView *scrollView = self.webView.scrollView;
-    if (self.pageCount <= 1) {
+    UIScrollView *scrollView = [self pageScrollView];
+    if (!scrollView || self.pageCount <= 1) {
         self.leftShadowView.hidden = YES;
         self.rightShadowView.hidden = YES;
         return;
@@ -600,33 +651,29 @@ static NSString *OSReaderLayoutScript(void) {
     }];
 }
 
-#pragma mark - WKNavigationDelegate
+#pragma mark - Page view delegates
 
-- (void)webView:(WKWebView *)webView decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction
-    decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
-    NSURL *url = navigationAction.request.URL;
-    if (navigationAction.navigationType == WKNavigationTypeLinkActivated && url) {
-        if ([url isFileURL]) {
-            NSInteger index = [self chapterIndexForPath:url.path];
-            if (index != NSNotFound && index != self.currentIndex) {
-                self.currentIndex = index;
-                [self updateChrome];
-                [self savePosition];
-            }
-            decisionHandler(WKNavigationActionPolicyAllow);
-            return;
+// Follows a link inside the book or opens an outside link in Safari.
+- (BOOL)shouldAllowNavigationToURL:(NSURL *)url linkActivated:(BOOL)linkActivated {
+    if (!linkActivated || !url) return YES;
+    if ([url isFileURL]) {
+        NSInteger index = [self chapterIndexForPath:url.path];
+        if (index != NSNotFound && index != self.currentIndex) {
+            self.currentIndex = index;
+            [self updateChrome];
+            [self savePosition];
         }
-        NSString *scheme = [[url scheme] lowercaseString];
-        if ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]) {
-            [[UIApplication sharedApplication] openURL:url];
-            decisionHandler(WKNavigationActionPolicyCancel);
-            return;
-        }
+        return YES;
     }
-    decisionHandler(WKNavigationActionPolicyAllow);
+    NSString *scheme = [[url scheme] lowercaseString];
+    if ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]) {
+        [[UIApplication sharedApplication] openURL:url];
+        return NO;
+    }
+    return YES;
 }
 
-- (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
+- (void)readerDidLoadPage {
     self.busy = YES;
     __weak typeof(self) weakSelf = self;
     [self applyReaderLayoutToPage:0 completion:^{
@@ -634,10 +681,40 @@ static NSString *OSReaderLayoutScript(void) {
     }];
 }
 
-- (void)webView:(WKWebView *)webView didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+- (void)readerDidFailWithError:(NSError *)error {
     self.busy = NO;
-    if (error.code == NSURLErrorCancelled) return;
+    if ([error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorCancelled) return;
+    if ([error.domain isEqualToString:@"WebKitErrorDomain"] && error.code == 102) return;
     self.navigationItem.title = @"Read Error";
+}
+
+- (void)webView:(WKWebView *)webView decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction
+    decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
+    BOOL allowed = [self shouldAllowNavigationToURL:navigationAction.request.URL
+                                     linkActivated:(navigationAction.navigationType == WKNavigationTypeLinkActivated)];
+    decisionHandler(allowed ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+}
+
+- (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
+    [self readerDidLoadPage];
+}
+
+- (void)webView:(WKWebView *)webView didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    [self readerDidFailWithError:error];
+}
+
+- (BOOL)webView:(UIWebView *)webView shouldStartLoadWithRequest:(NSURLRequest *)request
+    navigationType:(UIWebViewNavigationType)navigationType {
+    return [self shouldAllowNavigationToURL:request.URL
+                             linkActivated:(navigationType == UIWebViewNavigationTypeLinkClicked)];
+}
+
+- (void)webViewDidFinishLoad:(UIWebView *)webView {
+    [self readerDidLoadPage];
+}
+
+- (void)webView:(UIWebView *)webView didFailLoadWithError:(NSError *)error {
+    [self readerDidFailWithError:error];
 }
 
 @end

@@ -2,10 +2,10 @@
 #import "GBBook.h"
 #include <stdlib.h>
 
-static NSString *const kUserAgent = @"OpenShelf/1.5 (public-domain ebook downloader for iOS)";
+static NSString *const kUserAgent = @"OpenShelf/1.6 (public-domain ebook downloader for iOS)";
 static NSString *const kBrowserUserAgent =
     @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_3 like Mac OS X) AppleWebKit/603.1.30 "
-    @"(KHTML, like Gecko) Version/10.0 Mobile/15E148 Safari/604.1 OpenShelf/1.5";
+    @"(KHTML, like Gecko) Version/10.0 Mobile/15E148 Safari/604.1 OpenShelf/1.6";
 
 static NSError *GBCustomError(NSInteger code, NSString *message) {
     return [NSError errorWithDomain:@"OpenShelf" code:code

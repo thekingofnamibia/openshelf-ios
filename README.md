@@ -2,6 +2,7 @@
 
 Open Shelf is a free iOS app to find and read public-domain books. Search for a
 title, author or keyword, download the EPUB and read it on your iPhone or iPad.
+It runs on iOS 8.0 and later, including old 32-bit devices.
 No account, no ads, no tracking.
 
 ## Features
@@ -46,13 +47,15 @@ The IPA is unsigned, so it needs a signing tool or a jailbroken device.
 
 ## Requirements
 
-- iOS 10.0 or later
+- iOS 8.0 or later
 - iPhone or iPad (armv7 and arm64)
 - Internet connection to search and download books
 
+On iOS 8 the reader uses the older web view. On iOS 9 and later it uses WKWebView.
+
 ## Version
 
-Current version: 1.5
+Current version: 1.6
 
 ---
 

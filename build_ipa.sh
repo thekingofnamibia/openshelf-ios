@@ -47,7 +47,7 @@ lipo "$BIN" -verify_arch armv7 arm64
 
 MINIMUM_OS="$(plutil -extract MinimumOSVersion raw -o - "$APP/Info.plist")"
 echo "Minimum iOS version: $MINIMUM_OS"
-[ "$MINIMUM_OS" = "10.0" ] || { echo "ERROR: Expected MinimumOSVersion 10.0." >&2; exit 1; }
+[ "$MINIMUM_OS" = "8.0" ] || { echo "ERROR: Expected MinimumOSVersion 8.0." >&2; exit 1; }
 
 FAMILIES="$(plutil -extract UIDeviceFamily json -o - "$APP/Info.plist")"
 echo "Device families: $FAMILIES"

@@ -1,7 +1,8 @@
-# Legacy iOS build: iOS 10.0+, 32-bit armv7 and 64-bit arm64.
+# Legacy iOS build: iOS 8.0+ (the oldest target the iOS 10.3 SDK allows),
+# 32-bit armv7 and 64-bit arm64.
 # The GitHub Actions workflow pins Xcode 16.4 because newer Xcode
 # toolchains removed the classic linker that 32-bit apps need.
-TARGET = iphone:clang:10.3:10.0
+TARGET = iphone:clang:10.3:8.0
 ARCHS = armv7 arm64
 PACKAGE_FORMAT = ipa
 

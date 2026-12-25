@@ -77,7 +77,7 @@
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         cell.textLabel.numberOfLines = 2;
         cell.textLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-        cell.textLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightMedium];
+        cell.textLabel.font = [UIFont boldSystemFontOfSize:15.0];
         cell.detailTextLabel.font = [UIFont systemFontOfSize:12.0];
         cell.detailTextLabel.textColor = OSSecondaryTextColor();
     }
