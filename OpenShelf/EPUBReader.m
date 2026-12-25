@@ -17,6 +17,13 @@ static NSString *EPUBTrim(NSString *text) {
     return [(text ?: @"") stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
 }
 
+// OPF elements often carry a prefix, for example dc:title.
+static NSString *EPUBLocalName(NSString *name) {
+    NSRange colon = [name rangeOfString:@":" options:NSBackwardsSearch];
+    if (colon.location == NSNotFound) return name;
+    return [name substringFromIndex:NSMaxRange(colon)];
+}
+
 #pragma mark - ZIP reader
 
 static uint16_t EPUBReadUInt16(const uint8_t *bytes, NSUInteger offset) {
@@ -246,7 +253,7 @@ static NSString *EPUBDecodeEntities(NSString *input) {
 - (void)parser:(NSXMLParser *)parser didStartElement:(NSString *)elementName
     namespaceURI:(NSString *)namespaceURI qualifiedName:(NSString *)qualifiedName
     attributes:(NSDictionary<NSString *, NSString *> *)attributeDict {
-    if ([elementName isEqualToString:@"rootfile"] && !self.rootPath.length) {
+    if ([EPUBLocalName(elementName) isEqualToString:@"rootfile"] && !self.rootPath.length) {
         NSString *path = attributeDict[@"full-path"];
         if (path.length) self.rootPath = path;
     }
@@ -277,20 +284,21 @@ static NSString *EPUBDecodeEntities(NSString *input) {
 - (void)parser:(NSXMLParser *)parser didStartElement:(NSString *)elementName
     namespaceURI:(NSString *)namespaceURI qualifiedName:(NSString *)qualifiedName
     attributes:(NSDictionary<NSString *, NSString *> *)attributeDict {
-    if ([elementName isEqualToString:@"item"]) {
+    NSString *name = EPUBLocalName(elementName);
+    if ([name isEqualToString:@"item"]) {
         NSString *itemID = attributeDict[@"id"];
         NSString *href = attributeDict[@"href"];
         if (itemID.length && href.length) {
             NSString *media = attributeDict[@"media-type"];
             self.manifest[itemID] = @{@"href": href, @"media": media ?: @""};
         }
-    } else if ([elementName isEqualToString:@"itemref"]) {
+    } else if ([name isEqualToString:@"itemref"]) {
         NSString *idref = attributeDict[@"idref"];
         NSString *linear = attributeDict[@"linear"];
         if (idref.length && ![linear isEqualToString:@"no"]) {
             [self.spine addObject:idref];
         }
-    } else if ([elementName isEqualToString:@"title"] && !self.bookTitle.length) {
+    } else if ([name isEqualToString:@"title"] && !self.bookTitle.length) {
         self.inTitle = YES;
         [self.textBuffer setString:@""];
     }
@@ -302,7 +310,7 @@ static NSString *EPUBDecodeEntities(NSString *input) {
 
 - (void)parser:(NSXMLParser *)parser didEndElement:(NSString *)elementName
     namespaceURI:(NSString *)namespaceURI qualifiedName:(NSString *)qualifiedName {
-    if (self.inTitle && [elementName isEqualToString:@"title"]) {
+    if (self.inTitle && [EPUBLocalName(elementName) isEqualToString:@"title"]) {
         self.inTitle = NO;
         NSString *title = EPUBTrim(EPUBDecodeEntities(self.textBuffer));
         if (title.length) self.bookTitle = title;
@@ -359,6 +367,12 @@ static NSString *EPUBChapterTitle(NSString *path, NSInteger number, NSString *bo
     if (!title.length) title = EPUBFirstTagText(html, @"h2");
     if (!title.length) title = EPUBFirstTagText(html, @"h3");
     if (!title.length) return fallback;
+    // Some illustrated Gutenberg books put an image caption in <title> before
+    // the chapter heading, for example "I hope Mr. Bingley will like it. CHAPTER II.".
+    NSRange chapterWord = [title rangeOfString:@"CHAPTER" options:NSCaseInsensitiveSearch];
+    if (chapterWord.location != NSNotFound && chapterWord.location > 0) {
+        title = EPUBTrim([title substringFromIndex:chapterWord.location]);
+    }
     if (title.length > 90) {
         title = EPUBTrim([title substringToIndex:90]);
     }
