@@ -21,10 +21,15 @@ OpenShelf_FILES = OpenShelf/main.m \
 	OpenShelf/EPUBReader.m \
 	OpenShelf/ReaderViewController.m \
 	OpenShelf/SettingsViewController.m \
-	OpenShelf/SourceStore.m
+	OpenShelf/SourceStore.m \
+	OpenShelf/LuaEngine.m \
+	OpenShelf/PluginStore.m \
+	OpenShelf/ZipArchive.m \
+	OpenShelf/PluginMenuViewController.m \
+	$(wildcard OpenShelf/Lua/*.c)
 OpenShelf_FRAMEWORKS = UIKit Foundation CoreGraphics WebKit QuartzCore
 OpenShelf_LIBRARIES = z
-OpenShelf_CFLAGS = -fobjc-arc -Wall -Wno-deprecated-declarations
+OpenShelf_CFLAGS = -fobjc-arc -Wall -Wno-deprecated-declarations -Wno-empty-body -Wno-unused-variable -Wno-unused-but-set-variable -Wno-sign-compare
 # Clang modules do not work with the old iPhoneOS 10.3 SDK headers.
 OpenShelf_USE_MODULES = 0
 OpenShelf_INSTALL_PATH = /Applications
@@ -50,6 +55,7 @@ OpenShelf_RESOURCE_FILES = \
 	OpenShelf/Resources/Launch-768x1024@2x.png \
 	OpenShelf/Resources/Launch-1024x768@2x.png \
 	OpenShelf/Resources/Launch-1024x1366@2x.png \
-	OpenShelf/Resources/Launch-1366x1024@2x.png
+	OpenShelf/Resources/Launch-1366x1024@2x.png \
+	OpenShelf/koreader.lua
 
 include $(THEOS_MAKE_PATH)/application.mk

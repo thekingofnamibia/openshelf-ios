@@ -1,0 +1,23 @@
+#import <Foundation/Foundation.h>
+
+// Posted when a plugin is installed or removed.
+extern NSString *const OSPluginsDidChangeNotification;
+
+// KOReader plugins are folders named "<name>.koplugin" with _meta.lua and main.lua.
+// Installed plugins live in Documents/Plugins.
+@interface PluginStore : NSObject
+
++ (NSString *)pluginsDirectory;
+// Folder names that end in ".koplugin", sorted.
++ (NSArray<NSString *> *)installedPluginDirectoryNames;
++ (NSString *)pathForPluginDirectoryName:(NSString *)directoryName;
+// Turns a GitHub repository link or a .zip link into a download link.
++ (NSString *)archiveURLStringForURLString:(NSString *)urlString error:(NSError **)error;
+// Installs every .koplugin folder in the zip. Returns their folder names.
++ (NSArray<NSString *> *)installPluginsFromZipData:(NSData *)data error:(NSError **)error;
+// Downloads the plugin and installs it. completion runs on the main thread.
++ (NSURLSessionDataTask *)installPluginFromURLString:(NSString *)urlString
+                                          completion:(void (^)(NSArray<NSString *> *installed, NSError *error))completion;
++ (void)removePluginWithDirectoryName:(NSString *)directoryName;
+
+@end

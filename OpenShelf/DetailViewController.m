@@ -343,7 +343,7 @@ static NSString *OSFailureMessage(NSError *error, NSString *fallback) {
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url
                                                            cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                        timeoutInterval:60.0];
-    [request setValue:@"OpenShelf/1.7 (public-domain ebook downloader for iOS)" forHTTPHeaderField:@"User-Agent"];
+    [request setValue:@"OpenShelf/1.8 (public-domain ebook downloader for iOS)" forHTTPHeaderField:@"User-Agent"];
 
     __weak typeof(self) weakSelf = self;
     NSURLSessionDownloadTask *task = [[NSURLSession sharedSession] downloadTaskWithRequest:request
