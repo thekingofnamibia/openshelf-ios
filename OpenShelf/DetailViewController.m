@@ -2,6 +2,7 @@
 #import "GBBook.h"
 #import "GBClient.h"
 #import "DownloadStore.h"
+#import "ReaderViewController.h"
 #import "Style.h"
 
 @interface DetailViewController () <UIDocumentInteractionControllerDelegate>
@@ -15,6 +16,7 @@
 @property (nonatomic, strong) UILabel *subjectsLabel;
 @property (nonatomic, strong) UILabel *statusLabel;
 @property (nonatomic, strong) UIButton *mainButton;
+@property (nonatomic, strong) UIButton *shareButton;
 @property (nonatomic, strong) UIButton *removeButton;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
 @property (nonatomic, strong) UIDocumentInteractionController *docController;
@@ -95,6 +97,15 @@
     self.mainButton.layer.cornerRadius = (isPad ? 10.0 : 9.0);
     [self.mainButton addTarget:self action:@selector(mainButtonTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.scrollView addSubview:self.mainButton];
+
+    self.shareButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.shareButton.titleLabel.font = [UIFont systemFontOfSize:(isPad ? 16.0 : 15.0)];
+    [self.shareButton setTitle:@"Open in Another App" forState:UIControlStateNormal];
+    [self.shareButton setTitleColor:OSInkColor() forState:UIControlStateNormal];
+    self.shareButton.backgroundColor = [UIColor colorWithWhite:0.94 alpha:1.0];
+    self.shareButton.layer.cornerRadius = (isPad ? 10.0 : 9.0);
+    [self.shareButton addTarget:self action:@selector(shareButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.scrollView addSubview:self.shareButton];
 
     self.spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleGray];
     [self.spinner sizeToFit];
@@ -188,7 +199,15 @@
     CGFloat buttonHeight = isPad ? 52.0 : 48.0;
     CGFloat buttonX = contentX + floor((contentWidth - buttonWidth) / 2.0);
     self.mainButton.frame = CGRectMake(buttonX, bottom, buttonWidth, buttonHeight);
-    bottom = CGRectGetMaxY(self.mainButton.frame) + 12.0;
+    bottom = CGRectGetMaxY(self.mainButton.frame) + 10.0;
+
+    if (!self.shareButton.hidden) {
+        CGFloat shareHeight = isPad ? 46.0 : 42.0;
+        self.shareButton.frame = CGRectMake(buttonX, bottom, buttonWidth, shareHeight);
+        bottom = CGRectGetMaxY(self.shareButton.frame) + 10.0;
+    } else {
+        self.shareButton.frame = CGRectZero;
+    }
 
     CGFloat spinnerReserve = 28.0;
     CGFloat statusWidth = MIN(contentWidth - spinnerReserve, isPad ? 420.0 : contentWidth - spinnerReserve);
@@ -214,6 +233,7 @@
 - (void)refreshState {
     BOOL downloaded = [DownloadStore isDownloaded:self.book];
     self.removeButton.hidden = !downloaded;
+    self.shareButton.hidden = !downloaded;
 
     if (self.downloading) {
         self.mainButton.enabled = NO;
@@ -228,8 +248,8 @@
     } else if (downloaded) {
         self.mainButton.enabled = YES;
         self.mainButton.alpha = 1.0;
-        [self.mainButton setTitle:@"Open EPUB" forState:UIControlStateNormal];
-        self.statusLabel.text = @"Saved in Library. Open it in your reader app or share it.";
+        [self.mainButton setTitle:@"Read" forState:UIControlStateNormal];
+        self.statusLabel.text = @"Saved in Library. Read it here or open it in another app.";
         [self.spinner stopAnimating];
     } else if (![self hasEPUB]) {
         self.mainButton.enabled = NO;
@@ -265,7 +285,7 @@
 - (void)mainButtonTapped {
     if (self.downloading) return;
     if ([DownloadStore isDownloaded:self.book]) {
-        [self openCurrentFile];
+        [self readBook];
         return;
     }
     if (![self hasEPUB]) return;
@@ -350,12 +370,37 @@
                     [strongSelf showAlertTitle:@"Download Failed"
                                        message:[NSString stringWithFormat:@"%@\nCheck your internet connection and try again.", failure.localizedDescription]];
                 } else {
-                    [strongSelf showAlertTitle:@"Saved to Library"
-                                       message:@"The EPUB is in your Library tab. Tap Open EPUB to read it in your reader app."];
+                    [strongSelf showDownloadedAlert];
                 }
             });
         }];
     [task resume];
+}
+
+- (void)showDownloadedAlert {
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:@"Saved to Library"
+                         message:@"The EPUB is now in your Library tab."
+                  preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"Read Now" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) {
+            [weakSelf readBook];
+        }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Later" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)readBook {
+    if (![DownloadStore isDownloaded:self.book]) return;
+    ReaderViewController *reader = [[ReaderViewController alloc]
+        initWithFilePath:[DownloadStore pathForBook:self.book]
+                   title:self.book.title];
+    [self.navigationController pushViewController:reader animated:YES];
+}
+
+- (void)shareButtonTapped {
+    [self openCurrentFile];
 }
 
 - (void)openCurrentFile {
@@ -365,17 +410,17 @@
     self.docController.name = [DownloadStore fileNameForBook:self.book];
     self.docController.delegate = self;
 
-    BOOL shown = [self.docController presentOptionsMenuFromRect:self.mainButton.bounds
-                                                         inView:self.mainButton
+    BOOL shown = [self.docController presentOptionsMenuFromRect:self.shareButton.bounds
+                                                         inView:self.shareButton
                                                        animated:YES];
     if (!shown) {
-        shown = [self.docController presentOpenInMenuFromRect:self.mainButton.bounds
-                                                       inView:self.mainButton
+        shown = [self.docController presentOpenInMenuFromRect:self.shareButton.bounds
+                                                       inView:self.shareButton
                                                      animated:YES];
     }
     if (!shown) {
-        [self showAlertTitle:@"No Reader App"
-                     message:@"Install an EPUB reader app, then tap Open EPUB again. The file stays in your Library tab."];
+        [self showAlertTitle:@"No Other App"
+                     message:@"No other app on this device can open an EPUB file right now."];
     }
 }
 

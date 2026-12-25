@@ -1,13 +1,13 @@
 #import "LibraryViewController.h"
 #import "DownloadStore.h"
+#import "ReaderViewController.h"
 #import "Style.h"
 
-@interface LibraryViewController () <UITableViewDataSource, UITableViewDelegate, UIDocumentInteractionControllerDelegate>
+@interface LibraryViewController () <UITableViewDataSource, UITableViewDelegate>
 
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) NSArray<NSString *> *files;
 @property (nonatomic, strong) UILabel *emptyLabel;
-@property (nonatomic, strong) UIDocumentInteractionController *docController;
 
 @end
 
@@ -94,29 +94,15 @@
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    UITableViewCell *cell = [tableView cellForRowAtIndexPath:indexPath];
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (!cell) return;
+    if ((NSUInteger)indexPath.row >= self.files.count) return;
 
     NSString *fileName = self.files[(NSUInteger)indexPath.row];
-    NSURL *fileURL = [NSURL fileURLWithPath:[[DownloadStore booksDirectory] stringByAppendingPathComponent:fileName]];
-    self.docController = [UIDocumentInteractionController interactionControllerWithURL:fileURL];
-    self.docController.UTI = @"org.idpf.epub-container";
-    self.docController.name = [DownloadStore titleForFileName:fileName];
-    self.docController.delegate = self;
-
-    BOOL shown = [self.docController presentOptionsMenuFromRect:cell.bounds inView:cell animated:YES];
-    if (!shown) {
-        shown = [self.docController presentOpenInMenuFromRect:cell.bounds inView:cell animated:YES];
-    }
-    if (!shown) {
-        UIAlertController *alert = [UIAlertController
-            alertControllerWithTitle:@"No Reader App"
-                             message:@"Install an EPUB reader app to open this book."
-                      preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
-        [self presentViewController:alert animated:YES completion:nil];
-    }
+    NSString *path = [[DownloadStore booksDirectory] stringByAppendingPathComponent:fileName];
+    ReaderViewController *reader = [[ReaderViewController alloc]
+        initWithFilePath:path
+                   title:[DownloadStore titleForFileName:fileName]];
+    [self.navigationController pushViewController:reader animated:YES];
 }
 
 - (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle
