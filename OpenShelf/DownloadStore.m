@@ -46,7 +46,8 @@
     NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:[sourceURL path]];
     NSData *magic = handle ? [handle readDataOfLength:2] : nil;
     [handle closeFile];
-    if (magic.length < 2 || magic.bytes[0] != 'P' || magic.bytes[1] != 'K') {
+    const unsigned char *magicBytes = magic.bytes;
+    if (magic.length < 2 || magicBytes[0] != 'P' || magicBytes[1] != 'K') {
         if (error) {
             *error = [NSError errorWithDomain:@"OpenShelf" code:10
                 userInfo:@{NSLocalizedDescriptionKey: @"The downloaded file is not a valid EPUB."}];
