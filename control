@@ -1,6 +1,6 @@
 Package: com.openshelf.app
 Name: Open Shelf
-Version: 1.3
+Version: 1.4
 Architecture: iphoneos-arm
 Description: Search, download and read free public-domain EPUB books from Project Gutenberg and Standard Ebooks. For iOS 10 and later.
 Maintainer: thekingofnamibia

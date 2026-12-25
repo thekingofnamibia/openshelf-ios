@@ -3,7 +3,8 @@
 A native iOS app for iOS 10 and later. It searches Project Gutenberg and Standard Ebooks
 and downloads public-domain EPUB books to the device.
 
-- Search by title, author or keyword.
+- Featured books on the home screen.
+- Search by title, author or keyword, with cover previews in the results.
 - Download EPUB and read it in the built-in reader.
 - Reader with chapter navigation, a contents list, remembered position and text size control.
 - Library of downloaded books.

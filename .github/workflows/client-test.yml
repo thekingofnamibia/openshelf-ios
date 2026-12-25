@@ -1,0 +1,147 @@
+name: Client test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Compile and run client tests
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/client_test.m" <<'EOF'
+          #import <Foundation/Foundation.h>
+          #import "GBClient.h"
+          #import "GBBook.h"
+
+          static void waitUntil(BOOL (^condition)(void)) {
+              NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:90.0];
+              while (!condition() && [limit timeIntervalSinceNow] > 0) {
+                  [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                                           beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+              }
+          }
+
+          int main(void) { @autoreleasepool {
+              GBClient *client = [GBClient sharedClient];
+              __block int failures = 0;
+
+              // 1. Featured books.
+              __block BOOL featuredDone = NO;
+              [client fetchFeaturedBooks:^(NSArray<GBBook *> *books, NSString *nextURL, NSError *error) {
+                  NSUInteger g = 0, s = 0;
+                  for (GBBook *b in books) { if (b.source == GBBookSourceGutenberg) g++; else s++; }
+                  printf("FEATURED total=%lu gutenberg=%lu standardebooks=%lu error=%s\n",
+                         (unsigned long)books.count, (unsigned long)g, (unsigned long)s,
+                         error ? error.localizedDescription.UTF8String : "none");
+                  if (books.count < 10 || g == 0 || s == 0) failures++;
+                  for (GBBook *b in books) {
+                      if (b.title.length == 0 || b.authors.length == 0 || b.epubURLString.length == 0) {
+                          failures++;
+                          printf("BAD BOOK %s\n", b.title.UTF8String ?: "(nil)");
+                          break;
+                      }
+                  }
+                  for (NSUInteger i = 0; i < MIN(books.count, (NSUInteger)4); i++) {
+                      GBBook *b = books[i];
+                      printf("  %s | %s | %s | cover=%s\n", b.sourceName.UTF8String, b.title.UTF8String,
+                             b.authors.UTF8String, b.coverURLString.UTF8String);
+                  }
+                  featuredDone = YES;
+              }];
+              waitUntil(^BOOL{ return featuredDone; });
+              if (!featuredDone) { printf("FEATURED TIMEOUT\n"); failures++; }
+
+              // 2. Search both sources.
+              __block BOOL searchDone = NO;
+              __block NSString *nextPage = nil;
+              __block GBBook *seBook = nil;
+              [client searchBooks:@"dickens" handler:^(NSArray<GBBook *> *books, NSString *nextURL, NSError *error) {
+                  NSUInteger g = 0, s = 0;
+                  for (GBBook *b in books) {
+                      if (b.source == GBBookSourceGutenberg) g++;
+                      else { s++; if (!seBook) seBook = b; }
+                  }
+                  printf("SEARCH dickens total=%lu gutenberg=%lu standardebooks=%lu next=%s error=%s\n",
+                         (unsigned long)books.count, (unsigned long)g, (unsigned long)s,
+                         nextURL.UTF8String ?: "none", error ? error.localizedDescription.UTF8String : "none");
+                  if (g == 0 || s == 0) failures++;
+                  nextPage = nextURL;
+                  searchDone = YES;
+              }];
+              waitUntil(^BOOL{ return searchDone; });
+              if (!searchDone) { printf("SEARCH TIMEOUT\n"); failures++; }
+
+              // 3. Next Gutenberg page.
+              if (nextPage.length) {
+                  __block BOOL moreDone = NO;
+                  [client fetchBooksAtURL:nextPage handler:^(NSArray<GBBook *> *books, NSString *nextURL, NSError *error) {
+                      printf("NEXT PAGE books=%lu next=%s error=%s\n", (unsigned long)books.count,
+                             nextURL.UTF8String ?: "none", error ? error.localizedDescription.UTF8String : "none");
+                      if (books.count == 0 || error) failures++;
+                      moreDone = YES;
+                  }];
+                  waitUntil(^BOOL{ return moreDone; });
+                  if (!moreDone) { printf("NEXT PAGE TIMEOUT\n"); failures++; }
+              } else {
+                  printf("NO NEXT URL\n");
+                  failures++;
+              }
+
+              // 4. Standard Ebooks EPUB link.
+              if (seBook) {
+                  __block BOOL seDone = NO;
+                  [client resolveEPUBForStandardEbooksBook:seBook handler:^(NSString *epubURLString, NSError *error) {
+                      printf("SE EPUB link=%s error=%s\n", epubURLString.UTF8String ?: "none",
+                             error ? error.localizedDescription.UTF8String : "none");
+                      if (!epubURLString.length || error) failures++;
+                      seDone = YES;
+                  }];
+                  waitUntil(^BOOL{ return seDone; });
+                  if (!seDone) { printf("SE EPUB TIMEOUT\n"); failures++; }
+              } else {
+                  printf("NO SE BOOK IN SEARCH\n");
+                  failures++;
+              }
+
+              // 5. Gutenberg EPUB download.
+              __block BOOL dlDone = NO;
+              NSURL *epubURL = [NSURL URLWithString:@"https://www.gutenberg.org/ebooks/11.epub.images"];
+              [[[NSURLSession sharedSession] dataTaskWithURL:epubURL
+                  completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+                      NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]] ? [(NSHTTPURLResponse *)response statusCode] : -1;
+                      BOOL pk = data.length > 2 && ((const unsigned char *)data.bytes)[0] == 'P' && ((const unsigned char *)data.bytes)[1] == 'K';
+                      printf("GB EPUB status=%ld bytes=%lu zip=%s error=%s\n", (long)status,
+                             (unsigned long)data.length, pk ? "yes" : "no",
+                             error ? error.localizedDescription.UTF8String : "none");
+                      if (!pk || error) failures++;
+                      dlDone = YES;
+                  }] resume];
+              waitUntil(^BOOL{ return dlDone; });
+              if (!dlDone) { printf("GB EPUB TIMEOUT\n"); failures++; }
+
+              // 6. Gutenberg search with spaces.
+              __block BOOL timeDone = NO;
+              [client searchBooks:@"the time machine" handler:^(NSArray<GBBook *> *books, NSString *nextURL, NSError *error) {
+                  NSString *first = books.count ? books[0].title : @"(none)";
+                  printf("SEARCH time machine total=%lu first=%s error=%s\n", (unsigned long)books.count,
+                         first.UTF8String, error ? error.localizedDescription.UTF8String : "none");
+                  if (books.count == 0) failures++;
+                  timeDone = YES;
+              }];
+              waitUntil(^BOOL{ return timeDone; });
+              if (!timeDone) { printf("TIME SEARCH TIMEOUT\n"); failures++; }
+
+              printf("RESULT failures=%d\n", failures);
+              return failures == 0 ? 0 : 1;
+          }}
+          EOF
+          clang -fobjc-arc -Wall -framework Foundation -I OpenShelf \
+              OpenShelf/GBClient.m OpenShelf/GBBook.m "$RUNNER_TEMP/client_test.m" \
+              -o "$RUNNER_TEMP/client_test"
+          "$RUNNER_TEMP/client_test"

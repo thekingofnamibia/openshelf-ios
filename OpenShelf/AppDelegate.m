@@ -3,14 +3,29 @@
 #import "LibraryViewController.h"
 #import "Style.h"
 
-static UIImage *OSSearchIcon(void) {
+static UIImage *OSHomeIcon(void) {
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(24.0, 24.0), NO, 0.0);
     CGContextRef ctx = UIGraphicsGetCurrentContext();
     [[UIColor blackColor] setStroke];
     CGContextSetLineWidth(ctx, 1.8);
-    CGContextStrokeEllipseInRect(ctx, CGRectMake(3.5, 3.5, 12.0, 12.0));
-    CGContextMoveToPoint(ctx, 14.0, 14.0);
-    CGContextAddLineToPoint(ctx, 20.5, 20.5);
+    CGContextSetLineJoin(ctx, kCGLineJoinRound);
+    CGContextSetLineCap(ctx, kCGLineCapRound);
+    // Roof.
+    CGContextMoveToPoint(ctx, 3.0, 11.0);
+    CGContextAddLineToPoint(ctx, 12.0, 3.5);
+    CGContextAddLineToPoint(ctx, 21.0, 11.0);
+    CGContextStrokePath(ctx);
+    // Walls.
+    CGContextMoveToPoint(ctx, 5.5, 10.5);
+    CGContextAddLineToPoint(ctx, 5.5, 20.0);
+    CGContextAddLineToPoint(ctx, 18.5, 20.0);
+    CGContextAddLineToPoint(ctx, 18.5, 10.5);
+    CGContextStrokePath(ctx);
+    // Door.
+    CGContextMoveToPoint(ctx, 10.0, 20.0);
+    CGContextAddLineToPoint(ctx, 10.0, 14.5);
+    CGContextAddLineToPoint(ctx, 14.0, 14.5);
+    CGContextAddLineToPoint(ctx, 14.0, 20.0);
     CGContextStrokePath(ctx);
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
@@ -50,7 +65,7 @@ static UIImage *OSLibraryIcon(void) {
 
     SearchViewController *search = [[SearchViewController alloc] init];
     UINavigationController *searchNav = [[UINavigationController alloc] initWithRootViewController:search];
-    searchNav.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Search" image:OSSearchIcon() tag:0];
+    searchNav.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Home" image:OSHomeIcon() tag:0];
 
     LibraryViewController *library = [[LibraryViewController alloc] init];
     UINavigationController *libraryNav = [[UINavigationController alloc] initWithRootViewController:library];

@@ -10,11 +10,13 @@
 @property (nonatomic, strong) UISearchBar *searchBar;
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) NSMutableArray<GBBook *> *books;
+@property (nonatomic, strong) NSMutableArray<GBBook *> *featuredBooks;
 @property (nonatomic, copy) NSString *nextURL;
 @property (nonatomic, strong) NSURLSessionDataTask *task;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
 @property (nonatomic, strong) UILabel *emptyLabel;
 @property (nonatomic, assign) BOOL loading;
+@property (nonatomic, assign) BOOL featuredLoading;
 @property (nonatomic, assign) BOOL hasSearched;
 @property (nonatomic, assign) NSUInteger searchSeq;
 
@@ -24,10 +26,11 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Search Books";
+    self.title = @"Open Shelf";
     self.edgesForExtendedLayout = UIRectEdgeNone;
     self.view.backgroundColor = [UIColor whiteColor];
     self.books = [NSMutableArray array];
+    self.featuredBooks = [NSMutableArray array];
 
     self.searchBar = [[UISearchBar alloc] initWithFrame:CGRectMake(0.0, 0.0, 320.0, 52.0)];
     self.searchBar.delegate = self;
@@ -55,6 +58,7 @@
     self.emptyLabel.textColor = OSSecondaryTextColor();
     [self.view addSubview:self.emptyLabel];
 
+    [self loadFeatured];
     [self updateEmptyState];
 }
 
@@ -79,17 +83,65 @@
                                        emptyWidth, emptyHeight);
 }
 
+#pragma mark - Featured home list
+
+- (void)loadFeatured {
+    if (self.featuredBooks.count || self.featuredLoading) return;
+    self.featuredLoading = YES;
+    [self updateEmptyState];
+
+    __weak typeof(self) weakSelf = self;
+    [[GBClient sharedClient] fetchFeaturedBooks:^(NSArray<GBBook *> *books, NSString *nextURL, NSError *error) {
+        SearchViewController *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf.featuredLoading = NO;
+        if (!error && books.count) {
+            [strongSelf.featuredBooks addObjectsFromArray:books];
+        }
+        if (!strongSelf.hasSearched) {
+            [strongSelf.tableView reloadData];
+            [strongSelf updateEmptyState];
+        } else {
+            [strongSelf updateEmptyState];
+        }
+    }];
+}
+
 #pragma mark - Search
 
+- (void)searchBarTextDidBeginEditing:(UISearchBar *)searchBar {
+    [searchBar setShowsCancelButton:YES animated:YES];
+}
+
+- (void)searchBarCancelButtonClicked:(UISearchBar *)searchBar {
+    searchBar.text = @"";
+    [searchBar setShowsCancelButton:NO animated:YES];
+    [searchBar resignFirstResponder];
+    [self showFeatured];
+}
+
 - (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {
+    [searchBar setShowsCancelButton:NO animated:YES];
     [searchBar resignFirstResponder];
     [self startSearch:searchBar.text];
+}
+
+- (void)showFeatured {
+    [self.task cancel];
+    self.task = nil;
+    self.loading = NO;
+    self.hasSearched = NO;
+    self.nextURL = nil;
+    self.searchSeq++;
+    [self.books removeAllObjects];
+    [self.tableView reloadData];
+    [self updateEmptyState];
 }
 
 - (void)startSearch:(NSString *)rawQuery {
     NSString *query = [(rawQuery ?: @"") stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (!query.length) {
-        self.emptyLabel.text = @"Type a title, an author or a keyword to search Gutenberg and Standard Ebooks.";
+        [self showFeatured];
         return;
     }
 
@@ -150,14 +202,25 @@
         }];
 }
 
+#pragma mark - State
+
+- (NSArray<GBBook *> *)displayedBooks {
+    return self.hasSearched ? self.books : self.featuredBooks;
+}
+
+- (BOOL)isBusy {
+    return self.loading || (!self.hasSearched && self.featuredLoading);
+}
+
 - (void)updateEmptyState {
-    if (self.loading) {
+    if ([self isBusy]) {
         [self.spinner startAnimating];
     } else {
         [self.spinner stopAnimating];
     }
 
-    BOOL showEmpty = (self.books.count == 0 && !self.loading);
+    NSArray<GBBook *> *shown = [self displayedBooks];
+    BOOL showEmpty = (shown.count == 0 && ![self isBusy]);
     self.emptyLabel.hidden = !showEmpty;
     if (showEmpty) {
         if (self.hasSearched) {
@@ -165,16 +228,25 @@
         } else {
             self.emptyLabel.text = @"Search Project Gutenberg and Standard Ebooks for free public-domain ebooks.";
         }
+    } else if (shown.count == 0 && !self.hasSearched && self.featuredLoading) {
+        self.emptyLabel.text = @"Loading featured books…";
+        self.emptyLabel.hidden = NO;
+        [self.view bringSubviewToFront:self.emptyLabel];
     }
-    self.tableView.separatorStyle = self.books.count ? UITableViewCellSeparatorStyleSingleLine : UITableViewCellSeparatorStyleNone;
+    self.tableView.separatorStyle = shown.count ? UITableViewCellSeparatorStyleSingleLine : UITableViewCellSeparatorStyleNone;
     [self.view bringSubviewToFront:self.emptyLabel];
 }
 
 - (void)showError:(NSError *)error {
+    if ([error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorCancelled) return;
+
     NSString *message = error.localizedDescription ?: @"Unknown error.";
+    if ([error.domain isEqualToString:NSURLErrorDomain]) {
+        message = [message stringByAppendingString:@"\nCheck your internet connection and try again."];
+    }
     UIAlertController *alert = [UIAlertController
         alertControllerWithTitle:@"Could Not Load Books"
-                         message:[NSString stringWithFormat:@"%@\nCheck your internet connection and try again.", message]
+                         message:message
                   preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -183,13 +255,22 @@
 #pragma mark - Table
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return (NSInteger)self.books.count + (self.nextURL.length ? 1 : 0);
+    NSArray<GBBook *> *shown = [self displayedBooks];
+    return (NSInteger)shown.count + ((self.hasSearched && self.nextURL.length) ? 1 : 0);
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    if (!self.hasSearched) {
+        return self.featuredBooks.count ? @"Featured Books" : nil;
+    }
+    return self.books.count ? @"Search Results" : nil;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (indexPath.row < (NSInteger)self.books.count) {
+    NSArray<GBBook *> *shown = [self displayedBooks];
+    if (indexPath.row < (NSInteger)shown.count) {
         BookCell *cell = [tableView dequeueReusableCellWithIdentifier:@"BookCell" forIndexPath:indexPath];
-        [cell configureWithBook:self.books[(NSUInteger)indexPath.row]];
+        [cell configureWithBook:shown[(NSUInteger)indexPath.row]];
         return cell;
     }
 
@@ -208,9 +289,10 @@
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (indexPath.row < (NSInteger)self.books.count) {
+    NSArray<GBBook *> *shown = [self displayedBooks];
+    if (indexPath.row < (NSInteger)shown.count) {
         [self.searchBar resignFirstResponder];
-        DetailViewController *detail = [[DetailViewController alloc] initWithBook:self.books[(NSUInteger)indexPath.row]];
+        DetailViewController *detail = [[DetailViewController alloc] initWithBook:shown[(NSUInteger)indexPath.row]];
         [self.navigationController pushViewController:detail animated:YES];
     } else {
         [self loadMore];

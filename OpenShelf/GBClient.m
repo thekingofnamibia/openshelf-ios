@@ -2,10 +2,10 @@
 #import "GBBook.h"
 #include <stdlib.h>
 
-static NSString *const kUserAgent = @"OpenShelf/1.1 (public-domain ebook downloader for iOS)";
+static NSString *const kUserAgent = @"OpenShelf/1.4 (public-domain ebook downloader for iOS)";
 static NSString *const kBrowserUserAgent =
     @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_3 like Mac OS X) AppleWebKit/603.1.30 "
-    @"(KHTML, like Gecko) Version/10.0 Mobile/15E148 Safari/604.1 OpenShelf/1.1";
+    @"(KHTML, like Gecko) Version/10.0 Mobile/15E148 Safari/604.1 OpenShelf/1.4";
 
 static NSError *GBCustomError(NSInteger code, NSString *message) {
     return [NSError errorWithDomain:@"OpenShelf" code:code
@@ -91,9 +91,117 @@ static NSString *GBStringBetween(NSString *source, NSString *start, NSString *en
     return [source substringWithRange:NSMakeRange(textFrom, endRange.location - textFrom)];
 }
 
-#pragma mark - Project Gutenberg (Gutendex)
+#pragma mark - Project Gutenberg (OPDS)
 
-static NSArray<GBBook *> *GBParseGutenbergData(NSData *data, NSURLResponse *response,
+// The Gutenberg OPDS feed lists one <entry> per book, for example:
+//   <id>https://www.gutenberg.org/ebooks/2701.opds</id>
+//   <title>Moby Dick; Or, The Whale</title>
+//   <content type="text">Melville, Herman</content>
+// The feed also holds "Authors" and "Subjects" subsection entries. Only
+// entries with an ebooks/<number>.opds id become books.
+@interface GBOPDSFeedParser : NSObject <NSXMLParserDelegate>
+@property (nonatomic, strong) NSMutableArray<GBBook *> *books;
+@property (nonatomic, copy) NSString *nextHref;
+@end
+
+@implementation GBOPDSFeedParser {
+    BOOL _inEntry;
+    NSString *_element;
+    NSMutableString *_buffer;
+    NSString *_title;
+    NSString *_content;
+    NSString *_entryID;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _books = [NSMutableArray array];
+    }
+    return self;
+}
+
+static NSString *GBXMLLocalName(NSString *name) {
+    NSRange colon = [name rangeOfString:@":"];
+    if (colon.location != NSNotFound) return [name substringFromIndex:colon.location + 1];
+    return name;
+}
+
+- (void)parser:(NSXMLParser *)parser didStartElement:(NSString *)elementName
+  namespaceURI:(NSString *)namespaceURI qualifiedName:(NSString *)qName
+    attributes:(NSDictionary *)attributeDict {
+    NSString *local = GBXMLLocalName(elementName);
+    if ([local isEqualToString:@"entry"]) {
+        _inEntry = YES;
+        _title = nil;
+        _content = nil;
+        _entryID = nil;
+        return;
+    }
+    if (!_inEntry) {
+        if ([local isEqualToString:@"link"]) {
+            NSString *rel = attributeDict[@"rel"];
+            NSString *href = attributeDict[@"href"];
+            if ([rel isEqualToString:@"next"] && href.length) self.nextHref = href;
+        }
+        return;
+    }
+    if ([local isEqualToString:@"title"] || [local isEqualToString:@"content"] ||
+        [local isEqualToString:@"id"]) {
+        _element = local;
+        _buffer = [NSMutableString string];
+    }
+}
+
+- (void)parser:(NSXMLParser *)parser foundCharacters:(NSString *)string {
+    [_buffer appendString:string ?: @""];
+}
+
+- (void)parser:(NSXMLParser *)parser didEndElement:(NSString *)elementName
+  namespaceURI:(NSString *)namespaceURI qualifiedName:(NSString *)qName {
+    NSString *local = GBXMLLocalName(elementName);
+    if (_inEntry && _element && [local isEqualToString:_element]) {
+        NSString *value = GBTrim(_buffer);
+        if ([local isEqualToString:@"title"]) _title = value;
+        else if ([local isEqualToString:@"content"]) _content = value;
+        else if ([local isEqualToString:@"id"]) _entryID = value;
+        _element = nil;
+        _buffer = nil;
+    } else if (_inEntry && [local isEqualToString:@"entry"]) {
+        _inEntry = NO;
+        [self finishEntry];
+    }
+}
+
+- (void)finishEntry {
+    // id: https://www.gutenberg.org/ebooks/2701.opds -> 2701
+    if (!_entryID.length) return;
+    NSRange prefix = [_entryID rangeOfString:@"/ebooks/"];
+    if (prefix.location == NSNotFound) return;
+    NSString *rest = [_entryID substringFromIndex:NSMaxRange(prefix)];
+    if (![rest hasSuffix:@".opds"]) return;
+    NSString *number = [rest substringToIndex:rest.length - 5];
+    if (!number.length) return;
+    NSCharacterSet *nonDigits = [[NSCharacterSet decimalDigitCharacterSet] invertedSet];
+    if ([number rangeOfCharacterFromSet:nonDigits].location != NSNotFound) return;
+
+    GBBook *book = [[GBBook alloc] init];
+    book.source = GBBookSourceGutenberg;
+    book.bookID = @([number longLongValue]);
+    book.identifier = number;
+    book.title = _title.length ? _title : @"Untitled";
+    book.authors = _content.length ? _content : @"Unknown author";
+    book.languages = @"";
+    book.subjects = @"";
+    book.epubURLString = [NSString stringWithFormat:@"https://www.gutenberg.org/ebooks/%@.epub.images", number];
+    book.bookPageURLString = [NSString stringWithFormat:@"https://www.gutenberg.org/ebooks/%@", number];
+    book.coverURLString = [NSString stringWithFormat:@"https://www.gutenberg.org/cache/epub/%@/pg%@.cover.medium.jpg", number, number];
+    [self.books addObject:book];
+}
+
+@end
+
+static NSArray<GBBook *> *GBParseGutenbergOPDS(NSData *data, NSURLResponse *response,
                                                NSError **error, NSString **nextURL) {
     NSInteger status = GBStatusCode(response);
     if (status != 200) {
@@ -106,26 +214,21 @@ static NSArray<GBBook *> *GBParseGutenbergData(NSData *data, NSURLResponse *resp
         if (error) *error = GBCustomError(2, @"Project Gutenberg sent an empty answer.");
         return nil;
     }
-    NSError *jsonError = nil;
-    id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonError];
-    if (![json isKindOfClass:[NSDictionary class]]) {
-        if (error) *error = jsonError ?: GBCustomError(3, @"Project Gutenberg sent an unexpected answer.");
+
+    GBOPDSFeedParser *feed = [[GBOPDSFeedParser alloc] init];
+    NSXMLParser *xmlParser = [[NSXMLParser alloc] initWithData:data];
+    xmlParser.delegate = feed;
+    if (![xmlParser parse]) {
+        if (error) *error = GBCustomError(3, @"Project Gutenberg sent an unexpected answer.");
         return nil;
     }
 
-    NSMutableArray *parsed = [NSMutableArray array];
-    id results = json[@"results"];
-    if ([results isKindOfClass:[NSArray class]]) {
-        for (id item in (NSArray *)results) {
-            GBBook *book = [GBBook bookWithDictionary:item];
-            if (book) [parsed addObject:book];
-        }
+    if (nextURL && feed.nextHref.length) {
+        NSString *href = feed.nextHref;
+        if ([href hasPrefix:@"/"]) href = [@"https://www.gutenberg.org" stringByAppendingString:href];
+        if ([href hasPrefix:@"http://"] || [href hasPrefix:@"https://"]) *nextURL = href;
     }
-    id next = json[@"next"];
-    if (nextURL && [next isKindOfClass:[NSString class]] && [(NSString *)next length]) {
-        *nextURL = next;
-    }
-    return parsed;
+    return feed.books;
 }
 
 #pragma mark - Standard Ebooks (HTML)
@@ -254,15 +357,31 @@ static NSString *GBStandardEbooksEPUBURL(NSString *html) {
 }
 
 - (NSURLSessionDataTask *)searchBooks:(NSString *)query handler:(GBBooksHandler)handler {
-    NSURLComponents *gutComponents = [NSURLComponents componentsWithString:@"https://gutendex.com/books/"];
-    gutComponents.queryItems = @[[NSURLQueryItem queryItemWithName:@"search" value:query]];
+    NSURLComponents *gutComponents = [NSURLComponents componentsWithString:@"https://www.gutenberg.org/ebooks/search.opds/"];
+    gutComponents.queryItems = @[[NSURLQueryItem queryItemWithName:@"query" value:query]];
     NSURLComponents *seComponents = [NSURLComponents componentsWithString:@"https://standardebooks.org/ebooks"];
     seComponents.queryItems = @[[NSURLQueryItem queryItemWithName:@"query" value:query]];
 
-    NSMutableURLRequest *gutRequest = GBRequestWithURL(gutComponents.URL, @"application/json", kUserAgent);
+    NSMutableURLRequest *gutRequest = GBRequestWithURL(gutComponents.URL, @"application/atom+xml;profile=opds-catalog", kUserAgent);
     NSMutableURLRequest *seRequest = GBRequestWithURL(seComponents.URL, @"text/html", kBrowserUserAgent);
+    return [self fetchMergedWithGutenbergRequest:gutRequest seRequest:seRequest handler:handler];
+}
 
-    dispatch_queue_t stateQueue = dispatch_queue_create("com.openshelf.search", DISPATCH_QUEUE_SERIAL);
+- (NSURLSessionDataTask *)fetchFeaturedBooks:(GBBooksHandler)handler {
+    NSURL *gutURL = [NSURL URLWithString:@"https://www.gutenberg.org/ebooks/search.opds/?sort_order=downloads"];
+    NSURL *seURL = [NSURL URLWithString:@"https://standardebooks.org/ebooks?sort=popularity"];
+    NSMutableURLRequest *gutRequest = GBRequestWithURL(gutURL, @"application/atom+xml;profile=opds-catalog", kUserAgent);
+    NSMutableURLRequest *seRequest = GBRequestWithURL(seURL, @"text/html", kBrowserUserAgent);
+    return [self fetchMergedWithGutenbergRequest:gutRequest seRequest:seRequest handler:handler];
+}
+
+// Runs one Gutenberg (OPDS) request and one Standard Ebooks (HTML) request in
+// parallel and merges what worked. A failed source does not hide the books
+// from the other source. An error is returned only when both sources fail.
+- (NSURLSessionDataTask *)fetchMergedWithGutenbergRequest:(NSURLRequest *)gutRequest
+                                                seRequest:(NSURLRequest *)seRequest
+                                                  handler:(GBBooksHandler)handler {
+    dispatch_queue_t stateQueue = dispatch_queue_create("com.openshelf.merge", DISPATCH_QUEUE_SERIAL);
     __block NSArray *gutBooks = nil;
     __block NSString *gutNext = nil;
     __block NSError *gutError = nil;
@@ -280,22 +399,18 @@ static NSString *GBStandardEbooksEPUBURL(NSString *html) {
         NSString *nextURL = nil;
         NSError *resultError = nil;
 
-        if (gutError && gutError.code == NSURLErrorCancelled) {
+        BOOL cancelled = (gutError && [gutError.domain isEqualToString:NSURLErrorDomain] &&
+                          gutError.code == NSURLErrorCancelled);
+        if (cancelled) {
             resultError = gutError;
-        } else {
+        } else if (!gutError || !seError) {
             NSMutableArray *all = [NSMutableArray array];
-            if (gutBooks) {
-                [all addObjectsFromArray:gutBooks];
-            }
-            if (seBooks) {
-                [all addObjectsFromArray:seBooks];
-            }
-            if (!gutBooks && !(seBooks && seBooks.count)) resultError = gutError;
-            if (!resultError && !seBooks && !(gutBooks && gutBooks.count)) resultError = seError;
-            if (!resultError) {
-                merged = all;
-                nextURL = gutNext;
-            }
+            if (gutBooks) [all addObjectsFromArray:gutBooks];
+            if (seBooks) [all addObjectsFromArray:seBooks];
+            merged = all;
+            if (!gutError) nextURL = gutNext;
+        } else {
+            resultError = gutError ?: seError;
         }
 
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -308,7 +423,7 @@ static NSString *GBStandardEbooksEPUBURL(NSString *html) {
             NSArray *books = nil;
             NSString *next = nil;
             NSError *resultError = error;
-            if (!resultError) books = GBParseGutenbergData(data, response, &resultError, &next);
+            if (!resultError) books = GBParseGutenbergOPDS(data, response, &resultError, &next);
             dispatch_async(stateQueue, ^{
                 gutBooks = books;
                 gutNext = next;
@@ -359,13 +474,13 @@ static NSString *GBStandardEbooksEPUBURL(NSString *html) {
         return nil;
     }
 
-    NSMutableURLRequest *request = GBRequestWithURL(url, @"application/json", kUserAgent);
+    NSMutableURLRequest *request = GBRequestWithURL(url, @"application/atom+xml;profile=opds-catalog", kUserAgent);
     NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:request
         completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
             NSArray *books = nil;
             NSString *next = nil;
             NSError *resultError = error;
-            if (!resultError) books = GBParseGutenbergData(data, response, &resultError, &next);
+            if (!resultError) books = GBParseGutenbergOPDS(data, response, &resultError, &next);
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (handler) handler(books, next, resultError);
             });

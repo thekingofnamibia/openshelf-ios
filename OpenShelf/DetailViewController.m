@@ -5,6 +5,15 @@
 #import "ReaderViewController.h"
 #import "Style.h"
 
+// Adds the connection hint only when the error is a network error.
+static NSString *OSFailureMessage(NSError *error, NSString *fallback) {
+    NSString *message = error.localizedDescription ?: fallback;
+    if (error && [error.domain isEqualToString:NSURLErrorDomain]) {
+        message = [message stringByAppendingString:@"\nCheck your internet connection and try again."];
+    }
+    return message;
+}
+
 @interface DetailViewController () <UIDocumentInteractionControllerDelegate>
 
 @property (nonatomic, strong) GBBook *book;
@@ -308,8 +317,7 @@
                     strongSelf.downloading = NO;
                     [strongSelf refreshState];
                     [strongSelf showAlertTitle:@"Download Failed"
-                                       message:[NSString stringWithFormat:@"%@\nCheck your internet connection and try again.",
-                                                error.localizedDescription ?: @"No EPUB download link was found."]];
+                                       message:OSFailureMessage(error, @"No EPUB download link was found.")];
                     return;
                 }
                 strongSelf.book.epubURLString = epubURLString;
@@ -368,7 +376,7 @@
                 [strongSelf refreshState];
                 if (failure) {
                     [strongSelf showAlertTitle:@"Download Failed"
-                                       message:[NSString stringWithFormat:@"%@\nCheck your internet connection and try again.", failure.localizedDescription]];
+                                       message:OSFailureMessage(failure, @"The download failed.")];
                 } else {
                     [strongSelf showDownloadedAlert];
                 }
