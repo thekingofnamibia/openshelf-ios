@@ -1,6 +1,7 @@
 #import "AppDelegate.h"
 #import "SearchViewController.h"
 #import "LibraryViewController.h"
+#import "SettingsViewController.h"
 #import "Style.h"
 
 static UIImage *OSHomeIcon(void) {
@@ -51,6 +52,27 @@ static UIImage *OSLibraryIcon(void) {
     return [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
 }
 
+static UIImage *OSSettingsIcon(void) {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(24.0, 24.0), NO, 0.0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    [[UIColor blackColor] setStroke];
+    [[UIColor blackColor] setFill];
+    CGContextSetLineWidth(ctx, 1.8);
+    CGContextSetLineCap(ctx, kCGLineCapRound);
+    // Three slider lines with knobs.
+    CGFloat lines[3] = {6.0, 12.0, 18.0};
+    CGFloat knobs[3] = {16.0, 8.0, 14.0};
+    for (int i = 0; i < 3; i++) {
+        CGContextMoveToPoint(ctx, 3.0, lines[i]);
+        CGContextAddLineToPoint(ctx, 21.0, lines[i]);
+        CGContextStrokePath(ctx);
+        CGContextFillEllipseInRect(ctx, CGRectMake(knobs[i] - 2.2, lines[i] - 2.2, 4.4, 4.4));
+    }
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+}
+
 @implementation AppDelegate
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
@@ -71,8 +93,12 @@ static UIImage *OSLibraryIcon(void) {
     UINavigationController *libraryNav = [[UINavigationController alloc] initWithRootViewController:library];
     libraryNav.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Library" image:OSLibraryIcon() tag:1];
 
+    SettingsViewController *settings = [[SettingsViewController alloc] init];
+    UINavigationController *settingsNav = [[UINavigationController alloc] initWithRootViewController:settings];
+    settingsNav.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Settings" image:OSSettingsIcon() tag:2];
+
     UITabBarController *tabs = [[UITabBarController alloc] init];
-    tabs.viewControllers = @[searchNav, libraryNav];
+    tabs.viewControllers = @[searchNav, libraryNav, settingsNav];
     self.window.rootViewController = tabs;
     [self.window makeKeyAndVisible];
     return YES;

@@ -18,7 +18,8 @@ OpenShelf_FILES = OpenShelf/main.m \
 	OpenShelf/DetailViewController.m \
 	OpenShelf/LibraryViewController.m \
 	OpenShelf/EPUBReader.m \
-	OpenShelf/ReaderViewController.m
+	OpenShelf/ReaderViewController.m \
+	OpenShelf/SettingsViewController.m
 OpenShelf_FRAMEWORKS = UIKit Foundation CoreGraphics WebKit
 OpenShelf_LIBRARIES = z
 OpenShelf_CFLAGS = -fobjc-arc -Wall -Wno-deprecated-declarations

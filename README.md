@@ -1,14 +1,59 @@
 # Open Shelf
 
-A native iOS app for iOS 10 and later. It searches Project Gutenberg and Standard Ebooks
-and downloads public-domain EPUB books to the device.
+Open Shelf is a free iOS app to find and read public-domain books. Search for a
+title, author or keyword, download the EPUB and read it on your iPhone or iPad.
+No account, no ads, no tracking.
 
-- Featured books on the home screen.
-- Search by title, author or keyword, with cover previews in the results.
-- Download EPUB and read it in the built-in reader.
-- Reader with chapter navigation, a contents list, remembered position and text size control.
-- Library of downloaded books.
-- Full screen on iPhone and iPad. Portrait and landscape on iPad.
-- No account, no tracking. Books stay on the device.
+## Features
 
-All books come from Project Gutenberg and Standard Ebooks and are in the public domain.
+- **Featured books on the home screen.** A fresh list from Project Gutenberg and
+  Standard Ebooks, ready to open.
+- **Search by title, author or keyword.** Results show a cover preview, the
+  author and a short summary.
+- **Download EPUB books.** Books are saved in the Library on your device and
+  stay there until you remove them.
+- **Built-in reader.**
+  - Real page turning that follows your finger, with a soft snap to the next page.
+  - Swipe past the first or last page to go to the chapter before or after.
+  - Tap a page to hide the navigation bar and the toolbar. Tap again to show them.
+  - Chapter list with the current chapter marked.
+  - Your position is saved for each book.
+  - Text size and page theme (Light, Sepia, Dark).
+- **Settings tab.** Set the text size, choose the page theme and clear the book
+  cache.
+- **iPhone and iPad.** Full screen. Portrait on iPhone, portrait and landscape
+  on iPad.
+- **Works offline.** After a book is downloaded, you can read it without a
+  connection.
+
+## Book sources
+
+All books come from these public-domain libraries:
+
+- [Project Gutenberg](https://www.gutenberg.org)
+- [Standard Ebooks](https://standardebooks.org)
+
+Open Shelf only downloads books from these two sources.
+
+## Install
+
+1. Open the [Releases](../../releases) page.
+2. Download the latest `OpenShelf-<version>.ipa` file.
+3. Install the IPA on your iPhone or iPad with a sideloading tool such as
+   AltStore, Sideloadly or TrollStore.
+
+The IPA is unsigned, so it needs a signing tool or a jailbroken device.
+
+## Requirements
+
+- iOS 10.0 or later
+- iPhone or iPad (armv7 and arm64)
+- Internet connection to search and download books
+
+## Version
+
+Current version: 1.5
+
+---
+
+Made by [thekingofnamibia](https://github.com/thekingofnamibia).

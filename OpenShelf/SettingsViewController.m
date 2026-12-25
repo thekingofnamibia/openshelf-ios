@@ -1,0 +1,216 @@
+#import "SettingsViewController.h"
+#import "Style.h"
+
+@interface SettingsViewController () <UITableViewDataSource, UITableViewDelegate>
+
+@property (nonatomic, strong) UITableView *tableView;
+@property (nonatomic, strong) UISlider *textSizeSlider;
+@property (nonatomic, strong) UILabel *textSizeLabel;
+
+@end
+
+@implementation SettingsViewController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"Settings";
+    self.edgesForExtendedLayout = UIRectEdgeNone;
+    self.view.backgroundColor = [UIColor whiteColor];
+
+    self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleGrouped];
+    self.tableView.dataSource = self;
+    self.tableView.delegate = self;
+    self.tableView.backgroundColor = [UIColor whiteColor];
+    self.tableView.separatorColor = [UIColor colorWithWhite:0.88 alpha:1.0];
+    [self.view addSubview:self.tableView];
+
+    self.textSizeSlider = [[UISlider alloc] initWithFrame:CGRectMake(0.0, 0.0, 140.0, 44.0)];
+    self.textSizeSlider.minimumValue = 0.7;
+    self.textSizeSlider.maximumValue = 2.0;
+    self.textSizeSlider.value = (float)OSReaderZoomValue();
+    self.textSizeSlider.minimumTrackTintColor = OSAccentColor();
+    self.textSizeSlider.maximumTrackTintColor = [UIColor colorWithWhite:0.85 alpha:1.0];
+    [self.textSizeSlider addTarget:self action:@selector(textSizeChanged:) forControlEvents:UIControlEventValueChanged];
+
+    self.textSizeLabel = [[UILabel alloc] initWithFrame:CGRectMake(144.0, 0.0, 46.0, 44.0)];
+    self.textSizeLabel.font = [UIFont systemFontOfSize:13.0];
+    self.textSizeLabel.textColor = OSSecondaryTextColor();
+    self.textSizeLabel.textAlignment = NSTextAlignmentRight;
+    [self updateTextSizeLabel];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    self.textSizeSlider.value = (float)OSReaderZoomValue();
+    [self updateTextSizeLabel];
+    [self.tableView reloadData];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGRect bounds = self.view.bounds;
+    // Same centred column as the other tabs on iPad.
+    CGFloat width = MIN(bounds.size.width, 760.0);
+    self.tableView.frame = CGRectMake(floor((bounds.size.width - width) / 2.0), 0.0, width, bounds.size.height);
+}
+
+#pragma mark - Text size
+
+- (void)updateTextSizeLabel {
+    NSInteger percent = (NSInteger)round(OSReaderZoomValue() * 100.0);
+    self.textSizeLabel.text = [NSString stringWithFormat:@"%ld%%", (long)percent];
+}
+
+- (void)textSizeChanged:(UISlider *)slider {
+    OSSetReaderZoomValue(slider.value);
+    self.textSizeSlider.value = (float)OSReaderZoomValue();
+    [self updateTextSizeLabel];
+}
+
+#pragma mark - Theme
+
+- (NSString *)themeTitle {
+    NSString *theme = OSReaderThemeName();
+    if ([theme isEqualToString:@"sepia"]) return @"Sepia";
+    if ([theme isEqualToString:@"dark"]) return @"Dark";
+    return @"Light";
+}
+
+- (void)themeTapped {
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Page Theme" message:nil
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    NSArray *themes = @[@"light", @"sepia", @"dark"];
+    NSArray *titles = @[@"Light", @"Sepia", @"Dark"];
+    __weak typeof(self) weakSelf = self;
+    for (NSUInteger i = 0; i < themes.count; i++) {
+        [sheet addAction:[UIAlertAction actionWithTitle:titles[i] style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction *action) {
+                OSSetReaderThemeName(themes[i]);
+                [weakSelf.tableView reloadData];
+            }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:0]];
+    if (sheet.popoverPresentationController && cell) {
+        sheet.popoverPresentationController.sourceView = cell;
+        sheet.popoverPresentationController.sourceRect = cell.bounds;
+    }
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+#pragma mark - Cache
+
+- (NSString *)cacheDirectory {
+    return [[NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES) firstObject]
+            stringByAppendingPathComponent:@"Reader"];
+}
+
+- (NSString *)cacheSizeText {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *root = [self cacheDirectory];
+    unsigned long long total = 0;
+    NSDirectoryEnumerator *enumerator = [fm enumeratorAtPath:root];
+    for (NSString *relative in enumerator) {
+        NSDictionary *attributes = [fm attributesOfItemAtPath:[root stringByAppendingPathComponent:relative] error:nil];
+        if ([attributes[NSFileType] isEqualToString:NSFileTypeRegular]) {
+            total += [attributes[NSFileSize] unsignedLongLongValue];
+        }
+    }
+    return [NSByteCountFormatter stringFromByteCount:(long long)total
+                                            countStyle:NSByteCountFormatterCountStyleFile] ?: @"0 bytes";
+}
+
+- (void)clearCacheTapped {
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:@"Clear Book Cache"
+                         message:@"Unpacked books are removed. Your downloaded books in the Library stay. The next time you open a book it is unpacked again."
+                  preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"Clear" style:UIAlertActionStyleDestructive
+        handler:^(UIAlertAction *action) {
+            NSFileManager *fm = [NSFileManager defaultManager];
+            [fm removeItemAtPath:[weakSelf cacheDirectory] error:nil];
+            [weakSelf.tableView reloadData];
+        }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+#pragma mark - Table
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return 3;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    if (section == 0) return 2;
+    if (section == 1) return 1;
+    return 2;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    if (section == 0) return @"Reading";
+    if (section == 1) return @"Storage";
+    return @"About";
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    if (section == 0) return @"Tap a page in the reader to hide the bars. Tap again to show them.";
+    if (section == 2) return @"Books come from Project Gutenberg and Standard Ebooks. Open Shelf has no account and no tracking.";
+    return nil;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    static NSString *identifier = @"SettingsCell";
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
+    if (!cell) {
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:identifier];
+        cell.textLabel.font = [UIFont systemFontOfSize:15.0];
+        cell.detailTextLabel.font = [UIFont systemFontOfSize:15.0];
+        cell.detailTextLabel.textColor = OSSecondaryTextColor();
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    }
+    cell.accessoryView = nil;
+    cell.accessoryType = UITableViewCellAccessoryNone;
+    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    cell.detailTextLabel.text = nil;
+
+    if (indexPath.section == 0 && indexPath.row == 0) {
+        cell.textLabel.text = @"Text Size";
+        UIView *accessory = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, 190.0, 44.0)];
+        [accessory addSubview:self.textSizeSlider];
+        [accessory addSubview:self.textSizeLabel];
+        cell.accessoryView = accessory;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    } else if (indexPath.section == 0 && indexPath.row == 1) {
+        cell.textLabel.text = @"Page Theme";
+        cell.detailTextLabel.text = [self themeTitle];
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    } else if (indexPath.section == 1 && indexPath.row == 0) {
+        cell.textLabel.text = @"Clear Book Cache";
+        cell.detailTextLabel.text = [self cacheSizeText];
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    } else if (indexPath.section == 2 && indexPath.row == 0) {
+        cell.textLabel.text = @"Version";
+        NSString *version = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"?";
+        NSString *build = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"?";
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ (%@)", version, build];
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    } else {
+        cell.textLabel.text = @"Sources";
+        cell.detailTextLabel.text = @"Gutenberg, Standard Ebooks";
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    }
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.section == 0 && indexPath.row == 1) {
+        [self themeTapped];
+    } else if (indexPath.section == 1 && indexPath.row == 0) {
+        [self clearCacheTapped];
+    }
+}
+
+@end

@@ -2,6 +2,7 @@
 #import "EPUBReader.h"
 #import "Style.h"
 #import <WebKit/WebKit.h>
+#import <QuartzCore/QuartzCore.h>
 
 #pragma mark - Contents list
 
@@ -55,9 +56,61 @@
 
 @end
 
+#pragma mark - Page layout script
+
+// Turns the chapter into pages that are one screen wide. The pages sit side by
+// side, so a finger drag moves the paper and the scroll view snaps to the next
+// page. Returns the page count.
+static NSString *OSReaderLayoutScript(void) {
+    return @"(function () {\n"
+        "  window.OSReaderLayout = function (theme) {\n"
+        "    var W = Math.max(1, Math.round(window.innerWidth));\n"
+        "    var H = Math.max(1, Math.round(window.innerHeight));\n"
+        "    var pad = Math.round(Math.max(18, Math.min(W * 0.06, 56)));\n"
+        "    var colW = Math.max(60, W - 2 * pad);\n"
+        "    var gap = 2 * pad;\n"
+        "    var colors = {\n"
+        "      light: ['#ffffff', '#1c1c1c'],\n"
+        "      sepia: ['#f4ecd8', '#3a2f24'],\n"
+        "      dark: ['#121212', '#d6d1c8']\n"
+        "    };\n"
+        "    var pair = colors[theme] || colors.light;\n"
+        "    var link = (theme === 'dark') ? '#8db4dc' : '#1c3a5e';\n"
+        "    var root = document.documentElement;\n"
+        "    var body = document.body;\n"
+        "    if (!body) return 0;\n"
+        "    var style = document.getElementById('os-reader-style');\n"
+        "    if (!style) {\n"
+        "      style = document.createElement('style');\n"
+        "      style.id = 'os-reader-style';\n"
+        "      (document.head || root).appendChild(style);\n"
+        "    }\n"
+        "    style.textContent =\n"
+        "      'html { margin: 0 !important; padding: 0 !important; background: ' + pair[0] + ' !important; }' +\n"
+        "      'body { margin: 0 !important; padding: ' + pad + 'px !important; box-sizing: border-box !important;' +\n"
+        "      ' width: ' + W + 'px !important; height: ' + H + 'px !important;' +\n"
+        "      ' -webkit-column-width: ' + colW + 'px !important; column-width: ' + colW + 'px !important;' +\n"
+        "      ' -webkit-column-gap: ' + gap + 'px !important; column-gap: ' + gap + 'px !important;' +\n"
+        "      ' -webkit-column-fill: auto !important; column-fill: auto !important;' +\n"
+        "      ' background: ' + pair[0] + ' !important; color: ' + pair[1] + ' !important; }' +\n"
+        "      'img, svg, video, image { max-width: 100% !important; max-height: ' + (H - 2 * pad) + 'px !important; height: auto !important; }' +\n"
+        "      'table, pre { max-width: 100% !important; }' +\n"
+        "      'a { color: ' + link + ' !important; }';\n"
+        "    root.style.width = 'auto';\n"
+        "    var needed = root.scrollWidth;\n"
+        "    var pages = (needed <= W + 1) ? 1 : Math.ceil((needed + pad - 0.5) / W);\n"
+        "    if (pages < 1) pages = 1;\n"
+        "    root.style.width = (pages * W) + 'px';\n"
+        "    window.OSReaderPages = pages;\n"
+        "    return pages;\n"
+        "  };\n"
+        "  return 1;\n"
+        "})()";
+}
+
 #pragma mark - Reader
 
-@interface ReaderViewController () <WKNavigationDelegate>
+@interface ReaderViewController () <WKNavigationDelegate, UIGestureRecognizerDelegate>
 
 @property (nonatomic, copy) NSString *filePath;
 @property (nonatomic, copy) NSString *bookTitle;
@@ -71,6 +124,16 @@
 @property (nonatomic, strong) EPUBBook *book;
 @property (nonatomic, assign) NSInteger currentIndex;
 @property (nonatomic, assign) CGFloat zoom;
+@property (nonatomic, copy) NSString *theme;
+
+@property (nonatomic, assign) NSInteger pageCount;
+@property (nonatomic, assign) NSInteger currentPage;
+@property (nonatomic, assign) BOOL chromeHidden;
+@property (nonatomic, assign) BOOL busy;
+@property (nonatomic, strong) UIView *leftShadowView;
+@property (nonatomic, strong) UIView *rightShadowView;
+@property (nonatomic, strong) CAGradientLayer *leftShadowLayer;
+@property (nonatomic, strong) CAGradientLayer *rightShadowLayer;
 
 @end
 
@@ -82,25 +145,34 @@
         _filePath = [filePath copy];
         _bookTitle = [title copy];
         self.hidesBottomBarWhenPushed = YES;
-        CGFloat savedZoom = [[NSUserDefaults standardUserDefaults] doubleForKey:@"ReaderTextZoom"];
-        if (savedZoom < 0.7 || savedZoom > 2.0) savedZoom = 1.0;
-        _zoom = savedZoom;
+        _zoom = OSReaderZoomValue();
+        _theme = [OSReaderThemeName() copy];
     }
     return self;
+}
+
+- (void)dealloc {
+    @try {
+        [self.webView.scrollView removeObserver:self forKeyPath:@"contentOffset"];
+    } @catch (NSException *exception) {
+    }
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.edgesForExtendedLayout = UIRectEdgeNone;
-    self.view.backgroundColor = [UIColor whiteColor];
+    self.view.backgroundColor = OSReaderPageColor(self.theme);
     self.title = self.bookTitle ?: @"Read";
 
     WKWebViewConfiguration *configuration = [[WKWebViewConfiguration alloc] init];
     self.webView = [[WKWebView alloc] initWithFrame:CGRectZero configuration:configuration];
     self.webView.navigationDelegate = self;
-    self.webView.backgroundColor = [UIColor whiteColor];
+    self.webView.backgroundColor = OSReaderPageColor(self.theme);
     self.webView.opaque = YES;
     self.webView.hidden = YES;
+    if ([self.webView respondsToSelector:@selector(setPageZoom:)]) {
+        self.webView.pageZoom = self.zoom;
+    }
     [self.view addSubview:self.webView];
 
     self.toolbar = [[UIToolbar alloc] initWithFrame:CGRectZero];
@@ -135,19 +207,105 @@
     self.loadingLabel.textColor = OSSecondaryTextColor();
     [self.view addSubview:self.loadingLabel];
 
+    [self setupPageScrolling];
+    [self setupShadows];
+    [self setupGestures];
+
     [self.spinner startAnimating];
     [self openBook];
+}
+
+- (void)setupPageScrolling {
+    UIScrollView *scrollView = self.webView.scrollView;
+    scrollView.pagingEnabled = YES;
+    scrollView.bounces = YES;
+    scrollView.alwaysBounceHorizontal = YES;
+    scrollView.alwaysBounceVertical = NO;
+    scrollView.showsHorizontalScrollIndicator = NO;
+    scrollView.showsVerticalScrollIndicator = NO;
+    scrollView.decelerationRate = UIScrollViewDecelerationRateFast;
+    scrollView.scrollsToTop = NO;
+    [scrollView addObserver:self forKeyPath:@"contentOffset" options:NSKeyValueObservingOptionNew context:NULL];
+}
+
+- (void)setupShadows {
+    self.leftShadowView = [[UIView alloc] initWithFrame:CGRectZero];
+    self.leftShadowView.userInteractionEnabled = NO;
+    self.leftShadowView.hidden = YES;
+    self.leftShadowLayer = [CAGradientLayer layer];
+    self.leftShadowLayer.colors = @[(id)[UIColor colorWithWhite:0.0 alpha:0.20].CGColor,
+                                    (id)[UIColor colorWithWhite:0.0 alpha:0.0].CGColor];
+    self.leftShadowLayer.startPoint = CGPointMake(0.0, 0.5);
+    self.leftShadowLayer.endPoint = CGPointMake(1.0, 0.5);
+    [self.leftShadowView.layer addSublayer:self.leftShadowLayer];
+    [self.view addSubview:self.leftShadowView];
+
+    self.rightShadowView = [[UIView alloc] initWithFrame:CGRectZero];
+    self.rightShadowView.userInteractionEnabled = NO;
+    self.rightShadowView.hidden = YES;
+    self.rightShadowLayer = [CAGradientLayer layer];
+    self.rightShadowLayer.colors = @[(id)[UIColor colorWithWhite:0.0 alpha:0.0].CGColor,
+                                     (id)[UIColor colorWithWhite:0.0 alpha:0.20].CGColor];
+    self.rightShadowLayer.startPoint = CGPointMake(0.0, 0.5);
+    self.rightShadowLayer.endPoint = CGPointMake(1.0, 0.5);
+    [self.rightShadowView.layer addSublayer:self.rightShadowLayer];
+    [self.view addSubview:self.rightShadowView];
+}
+
+- (void)setupGestures {
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTap:)];
+    tap.numberOfTapsRequired = 1;
+    tap.cancelsTouchesInView = NO;
+    tap.delegate = self;
+    [self.webView addGestureRecognizer:tap];
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+    shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return YES;
 }
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect bounds = self.view.bounds;
-    CGFloat barHeight = 44.0;
-    self.webView.frame = CGRectMake(0.0, 0.0, bounds.size.width, bounds.size.height - barHeight);
+    CGFloat barHeight = self.chromeHidden ? 0.0 : 44.0;
+    CGRect webFrame = CGRectMake(0.0, 0.0, bounds.size.width, MAX(1.0, bounds.size.height - barHeight));
+    BOOL sizeChanged = !CGSizeEqualToSize(webFrame.size, self.webView.bounds.size);
+    if (sizeChanged) self.busy = YES;
+
+    self.webView.frame = webFrame;
+    self.toolbar.hidden = self.chromeHidden;
     self.toolbar.frame = CGRectMake(0.0, bounds.size.height - barHeight, bounds.size.width, barHeight);
+
+    CGFloat shadowWidth = 16.0;
+    self.leftShadowView.frame = CGRectMake(0.0, 0.0, shadowWidth, webFrame.size.height);
+    self.leftShadowLayer.frame = self.leftShadowView.bounds;
+    self.rightShadowView.frame = CGRectMake(webFrame.size.width - shadowWidth, 0.0, shadowWidth, webFrame.size.height);
+    self.rightShadowLayer.frame = self.rightShadowView.bounds;
+
     CGFloat centerY = floor(bounds.size.height * 0.45);
     self.spinner.center = CGPointMake(bounds.size.width / 2.0, centerY - 16.0);
     self.loadingLabel.frame = CGRectMake(20.0, centerY + 4.0, bounds.size.width - 40.0, 24.0);
+
+    if (sizeChanged) {
+        if (self.book && self.pageCount > 0 && !self.webView.hidden) {
+            NSInteger keep = self.currentPage;
+            __weak typeof(self) weakSelf = self;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                ReaderViewController *strongSelf = weakSelf;
+                if (!strongSelf) return;
+                if (!strongSelf.book || strongSelf.pageCount <= 0) {
+                    strongSelf.busy = NO;
+                    return;
+                }
+                [strongSelf applyReaderLayoutToPage:keep completion:^{
+                    strongSelf.busy = NO;
+                }];
+            });
+        } else {
+            self.busy = NO;
+        }
+    }
 }
 
 #pragma mark - Opening
@@ -204,6 +362,11 @@
 
 - (void)loadCurrentChapter {
     if (!self.book || self.currentIndex < 0 || self.currentIndex >= (NSInteger)self.book.chapters.count) return;
+    self.busy = YES;
+    self.pageCount = 0;
+    self.currentPage = 0;
+    [self.webView.scrollView setContentOffset:CGPointZero animated:NO];
+    [self updateShadows];
     EPUBChapter *chapter = self.book.chapters[(NSUInteger)self.currentIndex];
     NSURL *fileURL = [NSURL fileURLWithPath:chapter.filePath];
     NSURL *rootURL = [NSURL fileURLWithPath:self.book.directory];
@@ -238,18 +401,123 @@
     return NSNotFound;
 }
 
+#pragma mark - Pagination
+
+- (void)applyReaderLayoutToPage:(NSInteger)wantedPage completion:(void (^)(void))completion {
+    NSString *theme = self.theme ?: @"light";
+    __weak typeof(self) weakSelf = self;
+    [self.webView evaluateJavaScript:OSReaderLayoutScript() completionHandler:^(id scriptResult, NSError *scriptError) {
+        ReaderViewController *strongSelf = weakSelf;
+        if (!strongSelf) {
+            if (completion) completion();
+            return;
+        }
+        NSString *call = [NSString stringWithFormat:@"window.OSReaderLayout ? OSReaderLayout('%@') : 0", theme];
+        [strongSelf.webView evaluateJavaScript:call completionHandler:^(id result, NSError *error) {
+            ReaderViewController *again = weakSelf;
+            if (!again) {
+                if (completion) completion();
+                return;
+            }
+            NSInteger pages = [result respondsToSelector:@selector(integerValue)] ? [result integerValue] : 1;
+            if (pages < 1) pages = 1;
+            again.pageCount = pages;
+            NSInteger page = MAX(0, MIN(wantedPage, pages - 1));
+            again.currentPage = page;
+            UIScrollView *scrollView = again.webView.scrollView;
+            CGFloat width = scrollView.bounds.size.width;
+            [scrollView setContentOffset:CGPointMake(page * width, 0.0) animated:NO];
+            [again updateShadows];
+            if (completion) completion();
+        }];
+    }];
+}
+
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    if (object != self.webView.scrollView) return;
+    if (self.busy) return;
+    if (!self.book || self.pageCount <= 0 || self.webView.hidden) return;
+
+    UIScrollView *scrollView = self.webView.scrollView;
+    CGFloat width = scrollView.bounds.size.width;
+    if (width <= 0.0) return;
+    CGFloat x = scrollView.contentOffset.x;
+    CGFloat maxX = MAX(0.0, (self.pageCount - 1) * width);
+
+    // Pull past the first or last page to go to the chapter before or after.
+    if (x < -50.0) {
+        [self turnToChapter:self.currentIndex - 1];
+        return;
+    }
+    if (x > maxX + 50.0) {
+        [self turnToChapter:self.currentIndex + 1];
+        return;
+    }
+
+    NSInteger page = (NSInteger)lround(x / width);
+    page = MAX(0, MIN(page, self.pageCount - 1));
+    if (page != self.currentPage) self.currentPage = page;
+    [self updateShadows];
+}
+
+- (void)updateShadows {
+    UIScrollView *scrollView = self.webView.scrollView;
+    if (self.pageCount <= 1) {
+        self.leftShadowView.hidden = YES;
+        self.rightShadowView.hidden = YES;
+        return;
+    }
+    CGFloat width = scrollView.bounds.size.width;
+    CGFloat x = scrollView.contentOffset.x;
+    CGFloat maxX = (self.pageCount - 1) * width;
+    self.leftShadowView.hidden = (x <= 1.0);
+    self.rightShadowView.hidden = (x >= maxX - 1.0);
+    if (!self.leftShadowView.hidden) {
+        self.leftShadowLayer.opacity = (float)MIN(1.0, (x / width) * 1.5);
+    }
+    if (!self.rightShadowView.hidden) {
+        self.rightShadowLayer.opacity = (float)MIN(1.0, ((maxX - x) / width) * 1.5);
+    }
+}
+
 #pragma mark - Actions
 
-- (void)previousChapter {
-    if (!self.book || self.currentIndex <= 0) return;
-    self.currentIndex -= 1;
+- (void)handleTap:(UITapGestureRecognizer *)tap {
+    if (tap.state != UIGestureRecognizerStateEnded) return;
+    [self setChromeHidden:!self.chromeHidden];
+}
+
+- (BOOL)prefersStatusBarHidden {
+    return self.chromeHidden;
+}
+
+- (void)setChromeHidden:(BOOL)hidden {
+    if (self.chromeHidden == hidden) return;
+    _chromeHidden = hidden;
+    [self.navigationController setNavigationBarHidden:hidden animated:YES];
+    [self setNeedsStatusBarAppearanceUpdate];
+    self.toolbar.userInteractionEnabled = !hidden;
+    __weak typeof(self) weakSelf = self;
+    [UIView animateWithDuration:0.2 animations:^{
+        ReaderViewController *strongSelf = weakSelf;
+        strongSelf.toolbar.alpha = hidden ? 0.0 : 1.0;
+    }];
+    [self.view setNeedsLayout];
+}
+
+- (void)turnToChapter:(NSInteger)index {
+    if (!self.book || index < 0 || index >= (NSInteger)self.book.chapters.count) return;
+    if (self.currentIndex == index) return;
+    self.currentIndex = index;
     [self loadCurrentChapter];
 }
 
+- (void)previousChapter {
+    [self turnToChapter:self.currentIndex - 1];
+}
+
 - (void)nextChapter {
-    if (!self.book || self.currentIndex + 1 >= (NSInteger)self.book.chapters.count) return;
-    self.currentIndex += 1;
-    [self loadCurrentChapter];
+    [self turnToChapter:self.currentIndex + 1];
 }
 
 - (void)contentsTapped {
@@ -294,16 +562,21 @@
 }
 
 - (void)setZoom:(CGFloat)zoom {
-    CGFloat clamped = MIN(2.0, MAX(0.7, zoom));
-    self.zoom = (CGFloat)round(clamped * 10.0) / 10.0;
-    [[NSUserDefaults standardUserDefaults] setDouble:self.zoom forKey:@"ReaderTextZoom"];
-    [self applyZoom];
-}
-
-- (void)applyZoom {
-    if (!self.book || self.webView.hidden) return;
-    NSString *script = [NSString stringWithFormat:@"if (document.body) { document.body.style.zoom = '%.2f'; }", self.zoom];
-    [self.webView evaluateJavaScript:script completionHandler:nil];
+    OSSetReaderZoomValue(zoom);
+    self.zoom = OSReaderZoomValue();
+    if ([self.webView respondsToSelector:@selector(setPageZoom:)]) {
+        self.webView.pageZoom = self.zoom;
+    }
+    NSInteger keep = self.currentPage;
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        ReaderViewController *strongSelf = weakSelf;
+        if (!strongSelf || !strongSelf.book || strongSelf.pageCount <= 0) return;
+        strongSelf.busy = YES;
+        [strongSelf applyReaderLayoutToPage:keep completion:^{
+            strongSelf.busy = NO;
+        }];
+    });
 }
 
 #pragma mark - WKNavigationDelegate
@@ -333,10 +606,15 @@
 }
 
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
-    [self applyZoom];
+    self.busy = YES;
+    __weak typeof(self) weakSelf = self;
+    [self applyReaderLayoutToPage:0 completion:^{
+        weakSelf.busy = NO;
+    }];
 }
 
 - (void)webView:(WKWebView *)webView didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    self.busy = NO;
     if (error.code == NSURLErrorCancelled) return;
     self.navigationItem.title = @"Read Error";
 }
