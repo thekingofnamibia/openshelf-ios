@@ -30,6 +30,17 @@
     if (book.source == GBBookSourceStandardEbooks) {
         return [@"se-" stringByAppendingString:identifier];
     }
+    if (book.source == GBBookSourceCustom) {
+        NSMutableString *clean = [NSMutableString string];
+        for (NSUInteger i = 0; i < identifier.length && clean.length < 24; i++) {
+            unichar c = [identifier characterAtIndex:i];
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+                [clean appendFormat:@"%C", c];
+            }
+        }
+        if (!clean.length) clean = [NSMutableString stringWithString:@"book"];
+        return [@"src-" stringByAppendingString:clean];
+    }
     return identifier;
 }
 
@@ -84,7 +95,7 @@
     NSRange dash = [base rangeOfString:@" - "];
     if (dash.location != NSNotFound && dash.location > 0) {
         NSString *prefix = [base substringToIndex:dash.location];
-        BOOL knownPrefix = [prefix hasPrefix:@"se-"];
+        BOOL knownPrefix = [prefix hasPrefix:@"se-"] || [prefix hasPrefix:@"src-"];
         if (!knownPrefix) {
             knownPrefix = YES;
             for (NSUInteger i = 0; i < prefix.length; i++) {

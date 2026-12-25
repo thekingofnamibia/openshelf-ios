@@ -1,0 +1,223 @@
+name: Source test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 16.4
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '16.4'
+
+      - name: Start mock OPDS server
+        shell: bash
+        run: |
+          mkdir -p mock/books mock/covers
+          cat > mock/osd.xml <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/">
+            <ShortName>Mock</ShortName>
+            <Url type="text/html" template="http://127.0.0.1:8791/html-search?q={searchTerms}"/>
+            <Url type="application/atom+xml;profile=opds-catalog" template="http://127.0.0.1:8791/search.xml?q={searchTerms}"/>
+          </OpenSearchDescription>
+          EOF
+          cat > mock/catalog.xml <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <feed xmlns="http://www.w3.org/2005/Atom" xmlns:opds="http://opds-spec.org/2010/catalog">
+            <title>Mock Catalog</title>
+            <link rel="search" type="application/opensearchdescription+xml" href="osd.xml"/>
+            <entry>
+              <id>urn:mock:featured</id>
+              <title>Featured Mock</title>
+              <author><name>Ann Author</name></author>
+              <link rel="http://opds-spec.org/acquisition/open-access" type="application/epub+zip" href="books/featured.epub"/>
+              <link rel="http://opds-spec.org/image/thumbnail" type="image/jpeg" href="covers/featured.jpg"/>
+            </entry>
+          </feed>
+          EOF
+          cat > mock/search.xml <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <feed xmlns="http://www.w3.org/2005/Atom" xmlns:opds="http://opds-spec.org/2010/catalog">
+            <title>Mock Search</title>
+            <entry>
+              <id>urn:mock:1</id>
+              <title>Mock Book One</title>
+              <author><name>Jane Doe</name></author>
+              <link rel="http://opds-spec.org/acquisition/open-access" type="application/epub+zip" href="books/one.epub"/>
+              <link rel="http://opds-spec.org/image" type="image/jpeg" href="covers/one.jpg"/>
+              <link rel="alternate" type="text/html" href="books/one.html"/>
+            </entry>
+            <entry>
+              <id>urn:mock:2</id>
+              <title>Mock Book Two</title>
+              <author><name>John Roe</name></author>
+              <link rel="alternate" type="text/html" href="books/two.html"/>
+            </entry>
+            <entry>
+              <id>urn:mock:3</id>
+              <title>No Links</title>
+            </entry>
+          </feed>
+          EOF
+          (cd mock && python3 -m http.server 8791 --bind 127.0.0.1 > ../mock.log 2>&1 &)
+          sleep 2
+          curl -s --max-time 5 http://127.0.0.1:8791/catalog.xml | head -c 80
+
+      - name: Client test
+        shell: bash
+        run: |
+          cat > source_test.m <<'EOF'
+          #import <Foundation/Foundation.h>
+          #import "GBClient.h"
+          #import "GBBook.h"
+          #import "SourceStore.h"
+          #import "DownloadStore.h"
+
+          static int failures = 0;
+          static void check(BOOL ok, NSString *label) {
+              printf("%s %s\n", ok ? "PASS" : "FAIL", label.UTF8String);
+              if (!ok) failures++;
+          }
+
+          static void spin(double seconds) {
+              NSDate *end = [NSDate dateWithTimeIntervalSinceNow:seconds];
+              while ([end timeIntervalSinceNow] > 0) {
+                  [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+              }
+          }
+
+          typedef void (^Result)(NSArray<GBBook *> *books, NSString *nextURL, NSError *error);
+
+          static void runSearch(NSString *query, Result out) {
+              __block BOOL done = NO;
+              __block NSArray *rBooks = nil;
+              __block NSError *rError = nil;
+              [[GBClient sharedClient] searchBooks:query handler:^(NSArray<GBBook *> *books, NSString *nextURL, NSError *error) {
+                  rBooks = books; rError = error; done = YES;
+              }];
+              NSDate *end = [NSDate dateWithTimeIntervalSinceNow:40.0];
+              while (!done && [end timeIntervalSinceNow] > 0) spin(0.05);
+              out(rBooks, nil, rError);
+          }
+
+          static void runFeatured(Result out) {
+              __block BOOL done = NO;
+              __block NSArray *rBooks = nil;
+              __block NSError *rError = nil;
+              [[GBClient sharedClient] fetchFeaturedBooks:^(NSArray<GBBook *> *books, NSString *nextURL, NSError *error) {
+                  rBooks = books; rError = error; done = YES;
+              }];
+              NSDate *end = [NSDate dateWithTimeIntervalSinceNow:40.0];
+              while (!done && [end timeIntervalSinceNow] > 0) spin(0.05);
+              out(rBooks, nil, rError);
+          }
+
+          static NSArray *booksFrom(NSArray *books, NSString *sourceName) {
+              NSMutableArray *out = [NSMutableArray array];
+              for (GBBook *b in books) {
+                  if ([[b sourceName] isEqualToString:sourceName]) [out addObject:b];
+              }
+              return out;
+          }
+
+          int main(void) {
+              @autoreleasepool {
+                  [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"CustomSources"];
+                  [NSThread sleepForTimeInterval:1.0];
+
+                  // Store checks.
+                  NSError *err = nil;
+                  check(![SourceStore addSourceWithName:@"Bad" urlString:@"" error:&err], @"empty URL rejected");
+                  check(![SourceStore addSourceWithName:@"Bad" urlString:@"ftp://example.com/feed" error:&err], @"ftp URL rejected");
+                  check(![SourceStore addSourceWithName:@"Bad" urlString:@"not a url" error:&err], @"plain text rejected");
+                  check([SourceStore addSourceWithName:@"Mock Catalog" urlString:@"http://127.0.0.1:8791/catalog.xml" error:&err], @"add mock catalog");
+                  check(![SourceStore addSourceWithName:@"Dup" urlString:@"http://127.0.0.1:8791/catalog.xml" error:&err], @"duplicate rejected");
+                  check([SourceStore addSourceWithName:@"Gutenberg Template" urlString:@"https://www.gutenberg.org/ebooks/search.opds/?query={query}" error:&err], @"add gutenberg template");
+                  check([SourceStore addSourceWithName:@"Broken Source" urlString:@"http://127.0.0.1:1/feed.xml" error:&err], @"add broken source");
+                  check([SourceStore customSources].count == 3, @"three custom sources stored");
+                  printf("stored: %s\n", [[[SourceStore customSources] description] UTF8String]);
+
+                  // Featured: built-ins + mock catalog; template and broken source must not break it.
+                  __block NSArray *featured = nil; __block NSError *featuredError = nil;
+                  runFeatured(^(NSArray<GBBook *> *books, NSString *next, NSError *error) { featured = books; featuredError = error; });
+                  printf("featured total=%lu error=%s\n", (unsigned long)featured.count, [featuredError.localizedDescription UTF8String] ?: "none");
+                  check(featuredError == nil && featured.count > 30, @"featured has built-in books");
+                  NSArray *mockFeatured = booksFrom(featured, @"Mock Catalog");
+                  check(mockFeatured.count == 1, @"featured has mock catalog book");
+                  if (mockFeatured.count) {
+                      GBBook *b = mockFeatured[0];
+                      check([b.title isEqualToString:@"Featured Mock"], @"featured title");
+                      check([b.authors isEqualToString:@"Ann Author"], @"featured author");
+                      check([b.epubURLString isEqualToString:@"http://127.0.0.1:8791/books/featured.epub"], @"featured relative epub resolved");
+                      check([b.coverURLString isEqualToString:@"http://127.0.0.1:8791/covers/featured.jpg"], @"featured relative cover resolved");
+                      check(b.source == GBBookSourceCustom, @"featured custom source type");
+                  }
+                  check(booksFrom(featured, @"Gutenberg Template").count == 0, @"template source skipped in featured");
+
+                  // Search: built-ins + OpenSearch mock + {query} template; broken source must not fail the search.
+                  __block NSArray *results = nil; __block NSError *searchError = nil;
+                  runSearch(@"time machine", ^(NSArray<GBBook *> *books, NSString *next, NSError *error) { results = books; searchError = error; });
+                  printf("search total=%lu error=%s\n", (unsigned long)results.count, [searchError.localizedDescription UTF8String] ?: "none");
+                  check(searchError == nil && results.count > 10, @"search has built-in books");
+                  NSArray *mock = booksFrom(results, @"Mock Catalog");
+                  check(mock.count == 2, @"mock OpenSearch returns 2 books (entry without links skipped)");
+                  if (mock.count >= 2) {
+                      GBBook *one = mock[0];
+                      GBBook *two = mock[1];
+                      check([one.title isEqualToString:@"Mock Book One"], @"mock title");
+                      check([one.authors isEqualToString:@"Jane Doe"], @"mock author");
+                      check([one.epubURLString isEqualToString:@"http://127.0.0.1:8791/books/one.epub"], @"mock relative epub resolved");
+                      check([one.coverURLString isEqualToString:@"http://127.0.0.1:8791/covers/one.jpg"], @"mock relative cover resolved");
+                      check([one.bookPageURLString isEqualToString:@"http://127.0.0.1:8791/books/one.html"], @"mock page link");
+                      check([one sourceName] && [[one sourceName] isEqualToString:@"Mock Catalog"], @"mock source name");
+                      check(two.epubURLString == nil && [two.bookPageURLString isEqualToString:@"http://127.0.0.1:8791/books/two.html"], @"mock page-only book");
+                      NSString *prefix = [[DownloadStore class] performSelector:@selector(prefixForBook:) withObject:one];
+                      check([prefix isEqualToString:@"src-urnmock1"], @"mock download prefix");
+                      NSString *fileName = [DownloadStore fileNameForBook:one];
+                      check([[DownloadStore titleForFileName:fileName] isEqualToString:@"Mock Book One"], @"mock file title round trip");
+                  }
+                  NSArray *templated = booksFrom(results, @"Gutenberg Template");
+                  check(templated.count > 0, @"gutenberg {query} template returns books");
+                  if (templated.count) {
+                      GBBook *b = templated[0];
+                      printf("template first: %s | %s | %s | epub=%s\n", b.title.UTF8String, b.authors.UTF8String,
+                             [b sourceName].UTF8String, b.epubURLString.UTF8String);
+                      check(b.epubURLString.length > 0, @"template book has epub link");
+                      check(b.source == GBBookSourceCustom, @"template custom source type");
+                      check([[b sourceName] isEqualToString:@"Gutenberg Template"], @"template source name");
+                      check([b.epubURLString rangeOfString:@"gutenberg.org"].location != NSNotFound, @"template epub host");
+                  }
+
+                  // Removing the mock source removes its books from search.
+                  NSUInteger mockIndex = NSNotFound;
+                  NSArray *sources = [SourceStore customSources];
+                  for (NSUInteger i = 0; i < sources.count; i++) {
+                      if ([sources[i][@"name"] isEqualToString:@"Mock Catalog"]) mockIndex = i;
+                  }
+                  check(mockIndex != NSNotFound, @"mock index found");
+                  if (mockIndex != NSNotFound) [SourceStore removeSourceAtIndex:mockIndex];
+                  check([SourceStore customSources].count == 2, @"source removed");
+                  __block NSArray *after = nil; __block NSError *afterError = nil;
+                  runSearch(@"time machine", ^(NSArray<GBBook *> *books, NSString *next, NSError *error) { after = books; afterError = error; });
+                  check(afterError == nil && booksFrom(after, @"Mock Catalog").count == 0, @"removed source not in search");
+                  check(booksFrom(after, @"Gutenberg Template").count > 0, @"remaining custom source still in search");
+                  check(after.count + 2 < results.count, @"search smaller after removal");
+
+                  [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"CustomSources"];
+                  for (NSString *name in @[@"time machine", @"dickens"]) {
+                      (void)name;
+                  }
+                  printf("RESULT failures=%d\n", failures);
+                  return failures ? 1 : 0;
+              }
+          }
+          EOF
+          clang -fobjc-arc -Wall -I OpenShelf -framework Foundation OpenShelf/GBClient.m OpenShelf/GBBook.m OpenShelf/SourceStore.m OpenShelf/DownloadStore.m source_test.m -o source_test
+          ./source_test

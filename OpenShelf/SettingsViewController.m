@@ -1,4 +1,5 @@
 #import "SettingsViewController.h"
+#import "SourceStore.h"
 #import "Style.h"
 
 @interface SettingsViewController () <UITableViewDataSource, UITableViewDelegate>
@@ -6,6 +7,7 @@
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UISlider *textSizeSlider;
 @property (nonatomic, strong) UILabel *textSizeLabel;
+@property (nonatomic, strong) NSArray<NSDictionary *> *customSources;
 
 @end
 
@@ -16,6 +18,7 @@
     self.title = @"Settings";
     self.edgesForExtendedLayout = UIRectEdgeNone;
     self.view.backgroundColor = [UIColor whiteColor];
+    self.customSources = @[];
 
     self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleGrouped];
     self.tableView.dataSource = self;
@@ -43,6 +46,7 @@
     [super viewWillAppear:animated];
     self.textSizeSlider.value = (float)OSReaderZoomValue();
     [self updateTextSizeLabel];
+    self.customSources = [SourceStore customSources];
     [self.tableView reloadData];
 }
 
@@ -98,6 +102,80 @@
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
+#pragma mark - Sources
+
+- (void)showMessageTitle:(NSString *)title message:(NSString *)message {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)addSourceTapped {
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:@"Add Source"
+                         message:@"Enter a name and the URL of an OPDS book feed. To search the source, the feed must have OpenSearch, or put {query} in the URL."
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = @"Name";
+        field.autocapitalizationType = UITextAutocapitalizationTypeWords;
+        field.clearButtonMode = UITextFieldViewModeWhileEditing;
+    }];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = @"https://example.com/opds";
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.keyboardType = UIKeyboardTypeURL;
+        field.clearButtonMode = UITextFieldViewModeWhileEditing;
+    }];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Add" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) {
+            SettingsViewController *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            NSString *name = alert.textFields.firstObject.text ?: @"";
+            NSString *urlString = alert.textFields.lastObject.text ?: @"";
+            NSError *error = nil;
+            if (![SourceStore addSourceWithName:name urlString:urlString error:&error]) {
+                NSString *message = error.localizedDescription ?: @"The source could not be added.";
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [strongSelf showMessageTitle:@"Could Not Add Source" message:message];
+                });
+                return;
+            }
+            strongSelf.customSources = [SourceStore customSources];
+            [strongSelf.tableView reloadData];
+        }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)sourceTappedAtIndex:(NSUInteger)index {
+    if (index >= self.customSources.count) return;
+    NSDictionary *source = self.customSources[index];
+    NSString *name = source[@"name"] ?: @"Source";
+    UIAlertController *sheet = [UIAlertController
+        alertControllerWithTitle:name
+                         message:source[@"url"]
+                  preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Remove Source" style:UIAlertActionStyleDestructive
+        handler:^(UIAlertAction *action) {
+            [SourceStore removeSourceAtIndex:index];
+            SettingsViewController *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            strongSelf.customSources = [SourceStore customSources];
+            [strongSelf.tableView reloadData];
+        }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:(NSInteger)(2 + index) inSection:1]];
+    if (sheet.popoverPresentationController && cell) {
+        sheet.popoverPresentationController.sourceView = cell;
+        sheet.popoverPresentationController.sourceRect = cell.bounds;
+    }
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
 #pragma mark - Cache
 
 - (NSString *)cacheDirectory {
@@ -139,24 +217,27 @@
 #pragma mark - Table
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return 3;
+    return 4;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 2;
-    if (section == 1) return 1;
+    if (section == 1) return (NSInteger)self.customSources.count + 3;
+    if (section == 2) return 1;
     return 2;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     if (section == 0) return @"Reading";
-    if (section == 1) return @"Storage";
+    if (section == 1) return @"Book Sources";
+    if (section == 2) return @"Storage";
     return @"About";
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section == 0) return @"Tap a page in the reader to hide the bars. Tap again to show them.";
-    if (section == 2) return @"Books come from Project Gutenberg and Standard Ebooks. Open Shelf has no account and no tracking.";
+    if (section == 1) return @"Search and the home screen include all sources in this list. A custom source must be an OPDS feed. Books from a custom source are downloaded from that source.";
+    if (section == 3) return @"Built-in books come from Project Gutenberg and Standard Ebooks. Open Shelf has no account and no tracking.";
     return nil;
 }
 
@@ -168,12 +249,12 @@
         cell.textLabel.font = [UIFont systemFontOfSize:15.0];
         cell.detailTextLabel.font = [UIFont systemFontOfSize:15.0];
         cell.detailTextLabel.textColor = OSSecondaryTextColor();
-        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     }
     cell.accessoryView = nil;
     cell.accessoryType = UITableViewCellAccessoryNone;
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     cell.detailTextLabel.text = nil;
+    cell.textLabel.textColor = [UIColor colorWithWhite:0.08 alpha:1.0];
 
     if (indexPath.section == 0 && indexPath.row == 0) {
         cell.textLabel.text = @"Text Size";
@@ -187,18 +268,35 @@
         cell.detailTextLabel.text = [self themeTitle];
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (indexPath.section == 1 && indexPath.row == 0) {
+        cell.textLabel.text = @"Project Gutenberg";
+        cell.detailTextLabel.text = @"Built in";
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    } else if (indexPath.section == 1 && indexPath.row == 1) {
+        cell.textLabel.text = @"Standard Ebooks";
+        cell.detailTextLabel.text = @"Built in";
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    } else if (indexPath.section == 1 && indexPath.row < 2 + (NSInteger)self.customSources.count) {
+        NSDictionary *source = self.customSources[(NSUInteger)(indexPath.row - 2)];
+        cell.textLabel.text = source[@"name"] ?: @"Source";
+        cell.detailTextLabel.text = source[@"url"] ?: @"";
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    } else if (indexPath.section == 1) {
+        cell.textLabel.text = @"Add Source…";
+        cell.textLabel.textColor = OSInkColor();
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    } else if (indexPath.section == 2 && indexPath.row == 0) {
         cell.textLabel.text = @"Clear Book Cache";
         cell.detailTextLabel.text = [self cacheSizeText];
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-    } else if (indexPath.section == 2 && indexPath.row == 0) {
+    } else if (indexPath.section == 3 && indexPath.row == 0) {
         cell.textLabel.text = @"Version";
         NSString *version = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"?";
         NSString *build = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"?";
         cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ (%@)", version, build];
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
     } else {
-        cell.textLabel.text = @"Sources";
-        cell.detailTextLabel.text = @"Gutenberg, Standard Ebooks";
+        cell.textLabel.text = @"Privacy";
+        cell.detailTextLabel.text = @"No account, no tracking";
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
     }
     return cell;
@@ -208,7 +306,13 @@
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.section == 0 && indexPath.row == 1) {
         [self themeTapped];
-    } else if (indexPath.section == 1 && indexPath.row == 0) {
+    } else if (indexPath.section == 1) {
+        if (indexPath.row >= 2 && indexPath.row < 2 + (NSInteger)self.customSources.count) {
+            [self sourceTappedAtIndex:(NSUInteger)(indexPath.row - 2)];
+        } else if (indexPath.row == 2 + (NSInteger)self.customSources.count) {
+            [self addSourceTapped];
+        }
+    } else if (indexPath.section == 2 && indexPath.row == 0) {
         [self clearCacheTapped];
     }
 }

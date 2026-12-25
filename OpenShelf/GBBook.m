@@ -91,7 +91,11 @@
 }
 
 - (NSString *)sourceName {
-    return self.source == GBBookSourceStandardEbooks ? @"Standard Ebooks" : @"Project Gutenberg";
+    if (self.source == GBBookSourceStandardEbooks) return @"Standard Ebooks";
+    if (self.source == GBBookSourceCustom) {
+        return self.customSourceName.length ? self.customSourceName : @"Custom Source";
+    }
+    return @"Project Gutenberg";
 }
 
 @end

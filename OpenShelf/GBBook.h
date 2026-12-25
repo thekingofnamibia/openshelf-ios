@@ -2,13 +2,17 @@
 
 typedef NS_ENUM(NSInteger, GBBookSource) {
     GBBookSourceGutenberg = 0,
-    GBBookSourceStandardEbooks = 1
+    GBBookSourceStandardEbooks = 1,
+    GBBookSourceCustom = 2
 };
 
-// One book from a legal public-domain source (Project Gutenberg or Standard Ebooks).
+// One book from a built-in source (Project Gutenberg, Standard Ebooks) or a
+// custom OPDS source that the user added.
 @interface GBBook : NSObject
 
 @property (nonatomic, assign) GBBookSource source;
+// Name of the custom source when source is GBBookSourceCustom.
+@property (nonatomic, copy) NSString *customSourceName;
 // Stable id inside the source: Gutenberg number as text, or the Standard Ebooks path with "_".
 @property (nonatomic, copy) NSString *identifier;
 @property (nonatomic, strong) NSNumber *bookID;

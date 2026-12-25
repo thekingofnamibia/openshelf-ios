@@ -20,8 +20,11 @@ No account, no ads, no tracking.
   - Chapter list with the current chapter marked.
   - Your position is saved for each book.
   - Text size and page theme (Light, Sepia, Dark).
-- **Settings tab.** Set the text size, choose the page theme and clear the book
-  cache.
+- **Settings tab.** Set the text size, choose the page theme, clear the book
+  cache and add your own book sources.
+- **Your own sources.** Add any OPDS book feed by URL in Settings. Its books show
+  up in search and on the home screen. If the feed supports OpenSearch, search
+  works on it. You can also put `{query}` in the URL to set the search address.
 - **iPhone and iPad.** Full screen. Portrait on iPhone, portrait and landscape
   on iPad.
 - **Works offline.** After a book is downloaded, you can read it without a
@@ -29,12 +32,13 @@ No account, no ads, no tracking.
 
 ## Book sources
 
-All books come from these public-domain libraries:
+Open Shelf comes with two public-domain libraries:
 
 - [Project Gutenberg](https://www.gutenberg.org)
 - [Standard Ebooks](https://standardebooks.org)
 
-Open Shelf only downloads books from these two sources.
+You can add more OPDS book feeds in Settings. Add only sources that you have the
+right to use.
 
 ## Install
 
@@ -55,7 +59,7 @@ On iOS 8 the reader uses the older web view. On iOS 9 and later it uses WKWebVie
 
 ## Version
 
-Current version: 1.6
+Current version: 1.7
 
 ---
 

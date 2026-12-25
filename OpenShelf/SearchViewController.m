@@ -3,6 +3,7 @@
 #import "GBBook.h"
 #import "BookCell.h"
 #import "DetailViewController.h"
+#import "SourceStore.h"
 #import "Style.h"
 
 @interface SearchViewController () <UISearchBarDelegate, UITableViewDataSource, UITableViewDelegate>
@@ -58,8 +59,26 @@
     self.emptyLabel.textColor = OSSecondaryTextColor();
     [self.view addSubview:self.emptyLabel];
 
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(sourcesChanged:)
+                                                 name:OSSourcesDidChangeNotification
+                                               object:nil];
+
     [self loadFeatured];
     [self updateEmptyState];
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)sourcesChanged:(NSNotification *)notification {
+    [self showFeatured];
+    self.featuredLoading = NO;
+    [self.featuredBooks removeAllObjects];
+    [self.tableView reloadData];
+    [self updateEmptyState];
+    [self loadFeatured];
 }
 
 - (void)viewDidLayoutSubviews {
