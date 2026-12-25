@@ -1,0 +1,66 @@
+#import "AppDelegate.h"
+#import "SearchViewController.h"
+#import "LibraryViewController.h"
+#import "Style.h"
+
+static UIImage *OSSearchIcon(void) {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(24.0, 24.0), NO, 0.0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    [[UIColor blackColor] setStroke];
+    CGContextSetLineWidth(ctx, 1.8);
+    CGContextStrokeEllipseInRect(ctx, CGRectMake(3.5, 3.5, 12.0, 12.0));
+    CGContextMoveToPoint(ctx, 14.0, 14.0);
+    CGContextAddLineToPoint(ctx, 20.5, 20.5);
+    CGContextStrokePath(ctx);
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+}
+
+static UIImage *OSLibraryIcon(void) {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(24.0, 24.0), NO, 0.0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    [[UIColor blackColor] setStroke];
+    CGContextSetLineWidth(ctx, 1.8);
+    CGContextSetLineJoin(ctx, kCGLineJoinRound);
+    CGContextStrokeRect(ctx, CGRectMake(3.0, 5.0, 5.0, 14.0));
+    CGContextStrokeRect(ctx, CGRectMake(9.5, 3.0, 5.0, 16.0));
+    CGContextMoveToPoint(ctx, 15.0, 5.0);
+    CGContextAddLineToPoint(ctx, 20.0, 4.2);
+    CGContextAddLineToPoint(ctx, 21.3, 18.4);
+    CGContextAddLineToPoint(ctx, 16.3, 19.2);
+    CGContextClosePath(ctx);
+    CGContextStrokePath(ctx);
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+}
+
+@implementation AppDelegate
+
+- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
+    UIColor *ink = OSInkColor();
+    [[UITabBar appearance] setTintColor:ink];
+    [[UINavigationBar appearance] setTintColor:ink];
+    [[UINavigationBar appearance] setTitleTextAttributes:@{NSForegroundColorAttributeName: ink}];
+    [[UIBarButtonItem appearance] setTintColor:ink];
+
+    self.window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    self.window.backgroundColor = [UIColor whiteColor];
+
+    SearchViewController *search = [[SearchViewController alloc] init];
+    UINavigationController *searchNav = [[UINavigationController alloc] initWithRootViewController:search];
+    searchNav.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Search" image:OSSearchIcon() tag:0];
+
+    LibraryViewController *library = [[LibraryViewController alloc] init];
+    UINavigationController *libraryNav = [[UINavigationController alloc] initWithRootViewController:library];
+    libraryNav.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Library" image:OSLibraryIcon() tag:1];
+
+    UITabBarController *tabs = [[UITabBarController alloc] init];
+    tabs.viewControllers = @[searchNav, libraryNav];
+    self.window.rootViewController = tabs;
+    [self.window makeKeyAndVisible];
+    return YES;
+}
+
+@end

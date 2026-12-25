@@ -1,0 +1,344 @@
+#import "DetailViewController.h"
+#import "GBBook.h"
+#import "DownloadStore.h"
+#import "Style.h"
+
+@interface DetailViewController () <UIDocumentInteractionControllerDelegate>
+
+@property (nonatomic, strong) GBBook *book;
+@property (nonatomic, strong) UIScrollView *scrollView;
+@property (nonatomic, strong) UIImageView *coverView;
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UILabel *authorLabel;
+@property (nonatomic, strong) UILabel *metaLabel;
+@property (nonatomic, strong) UILabel *subjectsLabel;
+@property (nonatomic, strong) UILabel *statusLabel;
+@property (nonatomic, strong) UIButton *mainButton;
+@property (nonatomic, strong) UIButton *removeButton;
+@property (nonatomic, strong) UIActivityIndicatorView *spinner;
+@property (nonatomic, strong) UIDocumentInteractionController *docController;
+@property (nonatomic, assign) BOOL downloading;
+
+@end
+
+@implementation DetailViewController
+
+- (instancetype)initWithBook:(GBBook *)book {
+    self = [super initWithNibName:nil bundle:nil];
+    if (self) {
+        _book = book;
+    }
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"Book";
+    self.edgesForExtendedLayout = UIRectEdgeNone;
+    self.view.backgroundColor = [UIColor whiteColor];
+
+    self.scrollView = [[UIScrollView alloc] initWithFrame:CGRectZero];
+    self.scrollView.alwaysBounceVertical = YES;
+    [self.view addSubview:self.scrollView];
+
+    self.coverView = [[UIImageView alloc] initWithFrame:CGRectZero];
+    self.coverView.contentMode = UIViewContentModeScaleAspectFit;
+    self.coverView.clipsToBounds = YES;
+    self.coverView.backgroundColor = [UIColor colorWithWhite:0.94 alpha:1.0];
+    self.coverView.layer.borderWidth = 0.5;
+    self.coverView.layer.borderColor = [UIColor colorWithWhite:0.0 alpha:0.12].CGColor;
+    [self.scrollView addSubview:self.coverView];
+
+    self.titleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    self.titleLabel.font = [UIFont boldSystemFontOfSize:20.0];
+    self.titleLabel.numberOfLines = 0;
+    self.titleLabel.textColor = [UIColor colorWithWhite:0.08 alpha:1.0];
+    self.titleLabel.text = self.book.title;
+    [self.scrollView addSubview:self.titleLabel];
+
+    self.authorLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    self.authorLabel.font = [UIFont systemFontOfSize:15.0];
+    self.authorLabel.numberOfLines = 0;
+    self.authorLabel.textColor = [UIColor colorWithWhite:0.3 alpha:1.0];
+    self.authorLabel.text = self.book.authors;
+    [self.scrollView addSubview:self.authorLabel];
+
+    self.metaLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    self.metaLabel.font = [UIFont systemFontOfSize:12.0];
+    self.metaLabel.numberOfLines = 1;
+    self.metaLabel.textColor = OSSecondaryTextColor();
+    NSMutableArray *meta = [NSMutableArray array];
+    if (self.book.languages.length) [meta addObject:self.book.languages];
+    if (self.book.downloadCount > 0) {
+        [meta addObject:[NSString stringWithFormat:@"%ld downloads", (long)self.book.downloadCount]];
+    }
+    [meta addObject:@"Public domain"];
+    self.metaLabel.text = [meta componentsJoinedByString:@" · "];
+    [self.scrollView addSubview:self.metaLabel];
+
+    self.subjectsLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    self.subjectsLabel.font = [UIFont systemFontOfSize:13.0];
+    self.subjectsLabel.numberOfLines = 0;
+    self.subjectsLabel.textColor = [UIColor colorWithWhite:0.35 alpha:1.0];
+    self.subjectsLabel.text = self.book.subjects.length ?
+        [NSString stringWithFormat:@"Subjects: %@", self.book.subjects] : @"";
+    [self.scrollView addSubview:self.subjectsLabel];
+
+    self.mainButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.mainButton.titleLabel.font = [UIFont boldSystemFontOfSize:17.0];
+    [self.mainButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [self.mainButton setTitleColor:[UIColor colorWithWhite:1.0 alpha:0.8] forState:UIControlStateDisabled];
+    self.mainButton.backgroundColor = OSAccentColor();
+    self.mainButton.layer.cornerRadius = 9.0;
+    [self.mainButton addTarget:self action:@selector(mainButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.scrollView addSubview:self.mainButton];
+
+    self.spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleGray];
+    [self.spinner sizeToFit];
+    [self.scrollView addSubview:self.spinner];
+
+    self.statusLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    self.statusLabel.font = [UIFont systemFontOfSize:13.0];
+    self.statusLabel.numberOfLines = 0;
+    self.statusLabel.textColor = OSSecondaryTextColor();
+    [self.scrollView addSubview:self.statusLabel];
+
+    self.removeButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.removeButton.titleLabel.font = [UIFont systemFontOfSize:15.0];
+    [self.removeButton setTitle:@"Remove Download" forState:UIControlStateNormal];
+    [self.removeButton setTitleColor:[UIColor colorWithRed:0.75 green:0.18 blue:0.15 alpha:1.0] forState:UIControlStateNormal];
+    [self.removeButton addTarget:self action:@selector(removeButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.scrollView addSubview:self.removeButton];
+
+    [self loadCover];
+    [self refreshState];
+}
+
+- (void)loadCover {
+    NSString *urlString = self.book.coverURLString;
+    if (!urlString.length) return;
+    NSURL *url = [NSURL URLWithString:urlString];
+    if (!url) return;
+    __weak typeof(self) weakSelf = self;
+    [[[NSURLSession sharedSession] dataTaskWithURL:url
+        completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+            if (error || !data.length) return;
+            UIImage *image = [UIImage imageWithData:data];
+            if (!image) return;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                weakSelf.coverView.image = image;
+            });
+        }] resume];
+}
+
+- (CGFloat)heightForText:(NSString *)text font:(UIFont *)font width:(CGFloat)width {
+    if (!text.length || width <= 0.0) return 0.0;
+    NSStringDrawingOptions options = NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine;
+    CGRect rect = [text boundingRectWithSize:CGSizeMake(width, CGFLOAT_MAX)
+                                     options:options
+                                  attributes:@{NSFontAttributeName: font}
+                                     context:nil];
+    return ceil(rect.size.height);
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    self.scrollView.frame = self.view.bounds;
+    CGFloat width = self.view.bounds.size.width;
+
+    self.coverView.frame = CGRectMake(20.0, 20.0, 110.0, 165.0);
+
+    CGFloat textX = 20.0 + 110.0 + 16.0;
+    CGFloat textWidth = width - textX - 20.0;
+    CGFloat y = 20.0;
+
+    CGFloat titleHeight = [self heightForText:self.titleLabel.text font:self.titleLabel.font width:textWidth];
+    self.titleLabel.frame = CGRectMake(textX, y, textWidth, titleHeight);
+    y += titleHeight + 6.0;
+
+    CGFloat authorHeight = [self heightForText:self.authorLabel.text font:self.authorLabel.font width:textWidth];
+    self.authorLabel.frame = CGRectMake(textX, y, textWidth, authorHeight);
+    y += authorHeight + 6.0;
+
+    self.metaLabel.frame = CGRectMake(textX, y, textWidth, 18.0);
+    y += 18.0;
+
+    CGFloat bottom = MAX(CGRectGetMaxY(self.coverView.frame), y) + 18.0;
+
+    NSString *subjects = self.subjectsLabel.text;
+    CGFloat subjectsHeight = [self heightForText:subjects font:self.subjectsLabel.font width:width - 40.0];
+    self.subjectsLabel.frame = CGRectMake(20.0, bottom, width - 40.0, subjectsHeight);
+    bottom += subjectsHeight + (subjectsHeight > 0.0 ? 18.0 : 0.0);
+
+    self.mainButton.frame = CGRectMake(20.0, bottom, width - 40.0, 48.0);
+    bottom = CGRectGetMaxY(self.mainButton.frame) + 12.0;
+
+    CGFloat statusWidth = width - 40.0 - 28.0;
+    CGFloat statusHeight = [self heightForText:self.statusLabel.text font:self.statusLabel.font width:statusWidth];
+    statusHeight = MAX(statusHeight, 20.0);
+    self.statusLabel.frame = CGRectMake(20.0, bottom, statusWidth, statusHeight);
+    self.spinner.center = CGPointMake(width - 36.0, bottom + statusHeight / 2.0);
+    bottom += statusHeight + 10.0;
+
+    if (!self.removeButton.hidden) {
+        self.removeButton.frame = CGRectMake(20.0, bottom, width - 40.0, 36.0);
+        bottom += 36.0 + 4.0;
+    } else {
+        self.removeButton.frame = CGRectZero;
+    }
+
+    self.scrollView.contentSize = CGSizeMake(width, bottom + 24.0);
+}
+
+- (void)refreshState {
+    BOOL downloaded = [DownloadStore isDownloaded:self.book];
+    self.removeButton.hidden = !downloaded;
+
+    if (self.downloading) {
+        self.mainButton.enabled = NO;
+        self.mainButton.alpha = 0.55;
+        [self.mainButton setTitle:@"Downloading…" forState:UIControlStateNormal];
+        self.statusLabel.text = @"Saving to your Library…";
+        [self.spinner startAnimating];
+    } else if (downloaded) {
+        self.mainButton.enabled = YES;
+        self.mainButton.alpha = 1.0;
+        [self.mainButton setTitle:@"Open EPUB" forState:UIControlStateNormal];
+        self.statusLabel.text = @"Saved in Library. Open it in your reader app or share it.";
+        [self.spinner stopAnimating];
+    } else if (!self.book.epubURLString.length) {
+        self.mainButton.enabled = NO;
+        self.mainButton.alpha = 0.55;
+        [self.mainButton setTitle:@"No EPUB available" forState:UIControlStateNormal];
+        self.statusLabel.text = @"This title has no EPUB file on Project Gutenberg.";
+        [self.spinner stopAnimating];
+    } else {
+        self.mainButton.enabled = YES;
+        self.mainButton.alpha = 1.0;
+        [self.mainButton setTitle:@"Download EPUB" forState:UIControlStateNormal];
+        self.statusLabel.text = @"Free public-domain book from Project Gutenberg.";
+        [self.spinner stopAnimating];
+    }
+
+    [self.view setNeedsLayout];
+}
+
+- (void)showAlertTitle:(NSString *)title message:(NSString *)message {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+                                                                   message:message
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+#pragma mark - Actions
+
+- (void)mainButtonTapped {
+    if (self.downloading) return;
+    if ([DownloadStore isDownloaded:self.book]) {
+        [self openCurrentFile];
+        return;
+    }
+    if (!self.book.epubURLString.length) return;
+    [self beginDownload];
+}
+
+- (void)beginDownload {
+    self.downloading = YES;
+    [self refreshState];
+
+    NSURL *url = [NSURL URLWithString:self.book.epubURLString];
+    if (!url) {
+        self.downloading = NO;
+        [self refreshState];
+        [self showAlertTitle:@"Download Failed" message:@"The download address is not valid."];
+        return;
+    }
+
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url
+                                                           cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                       timeoutInterval:60.0];
+    [request setValue:@"OpenShelf/1.0 (public-domain ebook downloader for iOS)" forHTTPHeaderField:@"User-Agent"];
+
+    __weak typeof(self) weakSelf = self;
+    NSURLSessionDownloadTask *task = [[NSURLSession sharedSession] downloadTaskWithRequest:request
+        completionHandler:^(NSURL *location, NSURLResponse *response, NSError *error) {
+            // The temp file is removed when this block returns, so move it now.
+            NSError *failure = error;
+            BOOL saved = NO;
+            if (!failure && [response isKindOfClass:[NSHTTPURLResponse class]]) {
+                NSInteger status = [(NSHTTPURLResponse *)response statusCode];
+                if (status != 200) {
+                    failure = [NSError errorWithDomain:@"OpenShelf" code:20
+                        userInfo:@{NSLocalizedDescriptionKey:
+                            [NSString stringWithFormat:@"The server answered with error %ld.", (long)status]}];
+                }
+            }
+            if (!failure && location) {
+                NSError *moveError = nil;
+                saved = [DownloadStore storeDownloadedFileAtURL:location forBook:self.book error:&moveError];
+                if (!saved) failure = moveError;
+            }
+            if (!failure && !saved) {
+                failure = [NSError errorWithDomain:@"OpenShelf" code:21
+                    userInfo:@{NSLocalizedDescriptionKey: @"The file could not be saved."}];
+            }
+
+            dispatch_async(dispatch_get_main_queue(), ^{
+                DetailViewController *strongSelf = weakSelf;
+                if (!strongSelf) return;
+                strongSelf.downloading = NO;
+                [strongSelf refreshState];
+                if (failure) {
+                    [strongSelf showAlertTitle:@"Download Failed"
+                                       message:[NSString stringWithFormat:@"%@\nCheck your internet connection and try again.", failure.localizedDescription]];
+                } else {
+                    [strongSelf showAlertTitle:@"Saved to Library"
+                                       message:@"The EPUB is in your Library tab. Tap Open EPUB to read it in your reader app."];
+                }
+            });
+        }];
+    [task resume];
+}
+
+- (void)openCurrentFile {
+    NSURL *fileURL = [NSURL fileURLWithPath:[DownloadStore pathForBook:self.book]];
+    self.docController = [UIDocumentInteractionController interactionControllerWithURL:fileURL];
+    self.docController.UTI = @"org.idpf.epub-container";
+    self.docController.name = [DownloadStore fileNameForBook:self.book];
+    self.docController.delegate = self;
+
+    BOOL shown = [self.docController presentOptionsMenuFromRect:self.mainButton.bounds
+                                                         inView:self.mainButton
+                                                       animated:YES];
+    if (!shown) {
+        shown = [self.docController presentOpenInMenuFromRect:self.mainButton.bounds
+                                                       inView:self.mainButton
+                                                     animated:YES];
+    }
+    if (!shown) {
+        [self showAlertTitle:@"No Reader App"
+                     message:@"Install an EPUB reader app, then tap Open EPUB again. The file stays in your Library tab."];
+    }
+}
+
+- (void)removeButtonTapped {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Remove Download"
+                                                                   message:@"Delete this EPUB from your Library?"
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"Remove" style:UIAlertActionStyleDestructive
+        handler:^(UIAlertAction *action) {
+            DetailViewController *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            NSError *error = nil;
+            if (![DownloadStore deleteFileNamed:[DownloadStore fileNameForBook:strongSelf.book] error:&error]) {
+                [strongSelf showAlertTitle:@"Could Not Remove" message:error.localizedDescription ?: @"Unknown error."];
+            }
+            [strongSelf refreshState];
+        }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+@end

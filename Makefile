@@ -1,0 +1,41 @@
+# Legacy iOS build: iOS 10.0+, 32-bit armv7 and 64-bit arm64.
+# The GitHub Actions workflow pins Xcode 16.4 because newer Xcode
+# toolchains removed the classic linker that 32-bit apps need.
+TARGET = iphone:clang:10.3:10.0
+ARCHS = armv7 arm64
+PACKAGE_FORMAT = ipa
+
+include $(THEOS)/makefiles/common.mk
+
+APPLICATION_NAME = OpenShelf
+OpenShelf_FILES = OpenShelf/main.m \
+	OpenShelf/AppDelegate.m \
+	OpenShelf/GBBook.m \
+	OpenShelf/GBClient.m \
+	OpenShelf/BookCell.m \
+	OpenShelf/DownloadStore.m \
+	OpenShelf/SearchViewController.m \
+	OpenShelf/DetailViewController.m \
+	OpenShelf/LibraryViewController.m
+OpenShelf_FRAMEWORKS = UIKit Foundation CoreGraphics
+OpenShelf_CFLAGS = -fobjc-arc -Wall -Wno-deprecated-declarations
+OpenShelf_INSTALL_PATH = /Applications
+OpenShelf_RESOURCE_FILES = \
+	OpenShelf/Info.plist \
+	OpenShelf/Resources/Icon-29.png \
+	OpenShelf/Resources/Icon-29@2x.png \
+	OpenShelf/Resources/Icon-29@3x.png \
+	OpenShelf/Resources/Icon-40.png \
+	OpenShelf/Resources/Icon-40@2x.png \
+	OpenShelf/Resources/Icon-40@3x.png \
+	OpenShelf/Resources/Icon-60.png \
+	OpenShelf/Resources/Icon-60@2x.png \
+	OpenShelf/Resources/Icon-60@3x.png \
+	OpenShelf/Resources/Launch-320x480.png \
+	OpenShelf/Resources/Launch-320x568@2x.png \
+	OpenShelf/Resources/Launch-375x667@2x.png \
+	OpenShelf/Resources/Launch-414x736@3x.png \
+	OpenShelf/Resources/Launch-375x812@3x.png \
+	OpenShelf/Resources/Launch-414x896@3x.png
+
+include $(THEOS_MAKE_PATH)/application.mk

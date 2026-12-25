@@ -1,0 +1,67 @@
+name: iOS build
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "OpenShelf/**"
+      - "Makefile"
+      - "control"
+      - "build_ipa.sh"
+      - ".github/workflows/ios.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Xcode 16.4 is pinned on purpose: Xcode 27 removed ld-classic, which
+    # legacy 32-bit (armv7) iOS binaries need.
+    runs-on: macos-15
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 16.4
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '16.4'
+
+      - name: Install packaging tools
+        run: brew install ldid xz
+
+      - name: Install Theos
+        shell: bash
+        run: |
+          THEOS_COMMIT="8167f59de02fd32cf45b16bfcb1330dfa5c9974c"
+          mkdir -p "$HOME/theos"
+          git -C "$HOME/theos" init
+          git -C "$HOME/theos" remote add origin https://github.com/theos/theos.git
+          git -C "$HOME/theos" fetch --depth 1 origin "$THEOS_COMMIT"
+          git -C "$HOME/theos" checkout --detach FETCH_HEAD
+          git -C "$HOME/theos" submodule update --init --recursive
+          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
+
+      - name: Download iPhoneOS 10.3 SDK
+        shell: bash
+        run: |
+          git clone --filter=blob:none --no-checkout --depth 1 https://github.com/theos/sdks.git "$RUNNER_TEMP/sdks"
+          git -C "$RUNNER_TEMP/sdks" sparse-checkout set iPhoneOS10.3.sdk
+          git -C "$RUNNER_TEMP/sdks" checkout
+          mkdir -p "$HOME/theos/sdks"
+          mv "$RUNNER_TEMP/sdks/iPhoneOS10.3.sdk" "$HOME/theos/sdks/"
+          test -d "$HOME/theos/sdks/iPhoneOS10.3.sdk/System/Library/Frameworks/UIKit.framework"
+
+      - name: Build and validate unsigned IPA
+        shell: bash
+        run: sh ./build_ipa.sh
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenShelf-unsigned-ipa
+          path: OpenShelf.ipa
+          if-no-files-found: error
+          retention-days: 30

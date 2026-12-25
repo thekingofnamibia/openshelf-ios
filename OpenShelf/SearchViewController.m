@@ -1,0 +1,214 @@
+#import "SearchViewController.h"
+#import "GBClient.h"
+#import "GBBook.h"
+#import "BookCell.h"
+#import "DetailViewController.h"
+#import "Style.h"
+
+@interface SearchViewController () <UISearchBarDelegate, UITableViewDataSource, UITableViewDelegate>
+
+@property (nonatomic, strong) UISearchBar *searchBar;
+@property (nonatomic, strong) UITableView *tableView;
+@property (nonatomic, strong) NSMutableArray<GBBook *> *books;
+@property (nonatomic, copy) NSString *nextURL;
+@property (nonatomic, strong) NSURLSessionDataTask *task;
+@property (nonatomic, strong) UIActivityIndicatorView *spinner;
+@property (nonatomic, strong) UILabel *emptyLabel;
+@property (nonatomic, assign) BOOL loading;
+@property (nonatomic, assign) BOOL hasSearched;
+
+@end
+
+@implementation SearchViewController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"Search Books";
+    self.edgesForExtendedLayout = UIRectEdgeNone;
+    self.view.backgroundColor = [UIColor whiteColor];
+    self.books = [NSMutableArray array];
+
+    self.searchBar = [[UISearchBar alloc] initWithFrame:CGRectMake(0.0, 0.0, 320.0, 52.0)];
+    self.searchBar.delegate = self;
+    self.searchBar.placeholder = @"Title, author or keyword";
+    self.searchBar.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    self.searchBar.autocorrectionType = UITextAutocorrectionTypeNo;
+
+    self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
+    self.tableView.dataSource = self;
+    self.tableView.delegate = self;
+    self.tableView.rowHeight = 100.0;
+    self.tableView.tableHeaderView = self.searchBar;
+    self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+    [self.tableView registerClass:[BookCell class] forCellReuseIdentifier:@"BookCell"];
+    [self.view addSubview:self.tableView];
+
+    self.spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleGray];
+    [self.spinner sizeToFit];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:self.spinner];
+
+    self.emptyLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    self.emptyLabel.numberOfLines = 0;
+    self.emptyLabel.textAlignment = NSTextAlignmentCenter;
+    self.emptyLabel.font = [UIFont systemFontOfSize:15.0];
+    self.emptyLabel.textColor = OSSecondaryTextColor();
+    [self.view addSubview:self.emptyLabel];
+
+    [self updateEmptyState];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGRect bounds = self.view.bounds;
+    self.tableView.frame = bounds;
+
+    CGFloat width = bounds.size.width;
+    if (fabs(self.searchBar.frame.size.width - width) > 0.5) {
+        CGRect barFrame = self.searchBar.frame;
+        barFrame.size.width = width;
+        self.searchBar.frame = barFrame;
+        self.tableView.tableHeaderView = self.searchBar;
+    }
+
+    CGFloat emptyHeight = 120.0;
+    self.emptyLabel.frame = CGRectMake(30.0, floor(bounds.size.height * 0.40) - emptyHeight / 2.0,
+                                       width - 60.0, emptyHeight);
+}
+
+#pragma mark - Search
+
+- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {
+    [searchBar resignFirstResponder];
+    [self startSearch:searchBar.text];
+}
+
+- (void)startSearch:(NSString *)rawQuery {
+    NSString *query = [(rawQuery ?: @"") stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!query.length) {
+        self.emptyLabel.text = @"Type a title, an author or a keyword to search Project Gutenberg.";
+        return;
+    }
+
+    [self.task cancel];
+    self.task = nil;
+    [self.books removeAllObjects];
+    self.nextURL = nil;
+    self.hasSearched = YES;
+    self.loading = YES;
+    [self.spinner startAnimating];
+    [self.tableView reloadData];
+    [self updateEmptyState];
+
+    __weak typeof(self) weakSelf = self;
+    self.task = [[GBClient sharedClient] searchBooks:query
+        handler:^(NSArray<GBBook *> *books, NSString *nextURL, NSError *error) {
+            SearchViewController *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            strongSelf.loading = NO;
+            strongSelf.task = nil;
+            if (error) {
+                [strongSelf updateEmptyState];
+                [strongSelf showError:error];
+                return;
+            }
+            [strongSelf.books addObjectsFromArray:books ?: @[]];
+            strongSelf.nextURL = nextURL;
+            [strongSelf.tableView reloadData];
+            [strongSelf updateEmptyState];
+        }];
+}
+
+- (void)loadMore {
+    if (self.loading || !self.nextURL.length) return;
+    NSString *urlString = self.nextURL;
+    self.loading = YES;
+    [self.spinner startAnimating];
+    [self updateEmptyState];
+    [self.tableView reloadData];
+
+    __weak typeof(self) weakSelf = self;
+    self.task = [[GBClient sharedClient] fetchBooksAtURL:urlString
+        handler:^(NSArray<GBBook *> *books, NSString *nextURL, NSError *error) {
+            SearchViewController *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            strongSelf.loading = NO;
+            strongSelf.task = nil;
+            if (error) {
+                [strongSelf showError:error];
+            } else {
+                [strongSelf.books addObjectsFromArray:books ?: @[]];
+                strongSelf.nextURL = nextURL;
+            }
+            [strongSelf.tableView reloadData];
+            [strongSelf updateEmptyState];
+        }];
+}
+
+- (void)updateEmptyState {
+    if (self.loading) {
+        [self.spinner startAnimating];
+    } else {
+        [self.spinner stopAnimating];
+    }
+
+    BOOL showEmpty = (self.books.count == 0 && !self.loading);
+    self.emptyLabel.hidden = !showEmpty;
+    if (showEmpty) {
+        if (self.hasSearched) {
+            self.emptyLabel.text = @"No books found.\nTry another title, author or keyword.";
+        } else {
+            self.emptyLabel.text = @"Search Project Gutenberg for more than 70,000 free public-domain ebooks.";
+        }
+    }
+    self.tableView.separatorStyle = self.books.count ? UITableViewCellSeparatorStyleSingleLine : UITableViewCellSeparatorStyleNone;
+    [self.view bringSubviewToFront:self.emptyLabel];
+}
+
+- (void)showError:(NSError *)error {
+    NSString *message = error.localizedDescription ?: @"Unknown error.";
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:@"Could Not Load Books"
+                         message:[NSString stringWithFormat:@"%@\nCheck your internet connection and try again.", message]
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+#pragma mark - Table
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return (NSInteger)self.books.count + (self.nextURL.length ? 1 : 0);
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.row < (NSInteger)self.books.count) {
+        BookCell *cell = [tableView dequeueReusableCellWithIdentifier:@"BookCell" forIndexPath:indexPath];
+        [cell configureWithBook:self.books[(NSUInteger)indexPath.row]];
+        return cell;
+    }
+
+    static NSString *moreIdentifier = @"MoreCell";
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:moreIdentifier];
+    if (!cell) {
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:moreIdentifier];
+        cell.textLabel.textAlignment = NSTextAlignmentCenter;
+        cell.textLabel.font = [UIFont systemFontOfSize:15.0];
+        cell.textLabel.textColor = OSInkColor();
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    }
+    cell.textLabel.text = self.loading ? @"Loading…" : @"Load more results";
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.row < (NSInteger)self.books.count) {
+        [self.searchBar resignFirstResponder];
+        DetailViewController *detail = [[DetailViewController alloc] initWithBook:self.books[(NSUInteger)indexPath.row]];
+        [self.navigationController pushViewController:detail animated:YES];
+    } else {
+        [self loadMore];
+    }
+}
+
+@end
