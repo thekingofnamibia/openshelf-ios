@@ -47,11 +47,15 @@ jobs:
       - name: Download iPhoneOS 10.3 SDK
         shell: bash
         run: |
-          git clone --filter=blob:none --no-checkout --depth 1 https://github.com/theos/sdks.git "$RUNNER_TEMP/sdks"
-          git -C "$RUNNER_TEMP/sdks" sparse-checkout set iPhoneOS10.3.sdk
-          git -C "$RUNNER_TEMP/sdks" checkout
+          # Official Xcode 8.3.3 SDK. It has armv7 and arm64 symbols, so both
+          # slices link. (theos/sdks 10.3 only has arm64 symbols.)
+          SDK_COMMIT="88c09310b9fbfea75adac31928fc4a44a3b21674"
+          git clone --filter=blob:none --no-checkout https://github.com/itsMaz1n/ios-sdk.git "$RUNNER_TEMP/sdk"
+          git -C "$RUNNER_TEMP/sdk" fetch --depth 1 origin "$SDK_COMMIT"
+          git -C "$RUNNER_TEMP/sdk" sparse-checkout set iPhoneOS10.3.sdk
+          git -C "$RUNNER_TEMP/sdk" checkout "$SDK_COMMIT"
           mkdir -p "$HOME/theos/sdks"
-          mv "$RUNNER_TEMP/sdks/iPhoneOS10.3.sdk" "$HOME/theos/sdks/"
+          mv "$RUNNER_TEMP/sdk/iPhoneOS10.3.sdk" "$HOME/theos/sdks/"
           test -d "$HOME/theos/sdks/iPhoneOS10.3.sdk/System/Library/Frameworks/UIKit.framework"
 
       - name: Build and validate unsigned IPA

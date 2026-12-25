@@ -38,8 +38,9 @@ Push this folder to a GitHub repository, open **Actions → iOS build → Run wo
 the green run, then download the artifact **OpenShelf-unsigned-ipa** and unzip it. You get
 `OpenShelf.ipa`.
 
-The workflow runs on `macos-15` with Xcode 16.4, installs Theos, downloads the
-`iPhoneOS10.3.sdk` from [theos/sdks](https://github.com/theos/sdks), builds, and checks:
+The workflow runs on `macos-15` with Xcode 16.4, installs Theos, downloads the official
+Xcode 8.3.3 `iPhoneOS10.3.sdk` from [itsMaz1n/ios-sdk](https://github.com/itsMaz1n/ios-sdk),
+builds, and checks:
 - the binary contains both `armv7` and `arm64`;
 - `MinimumOSVersion` is `10.0`;
 - the app icon files are inside the bundle.
@@ -52,7 +53,7 @@ need.
 ```bash
 brew install ldid xz
 # Install Theos as described at https://theos.dev/docs/installation-macos
-# Put iPhoneOS10.3.sdk from https://github.com/theos/sdks in $THEOS/sdks/
+# Put the iPhoneOS10.3.sdk from https://github.com/itsMaz1n/ios-sdk in $THEOS/sdks/
 export THEOS=~/theos
 sh ./build_ipa.sh
 ```
