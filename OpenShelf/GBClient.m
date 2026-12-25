@@ -434,7 +434,7 @@ static NSString *GBStandardEbooksEPUBURL(NSString *html) {
             if (!resultError) {
                 NSInteger status = GBStatusCode(response);
                 if (status != 200) {
-                    resultError = GBCustomError(status, [NSString stringWithFormat:@"Standard Ebooks answered with error %ld.", (long)status]];
+                    resultError = GBCustomError(status, [NSString stringWithFormat:@"Standard Ebooks answered with error %ld.", (long)status]);
                 } else if (data.length >= 2 && ((const unsigned char *)data.bytes)[0] == 'P' && ((const unsigned char *)data.bytes)[1] == 'K') {
                     // The server sent the EPUB directly.
                     epubURL = downloadsURLString;
