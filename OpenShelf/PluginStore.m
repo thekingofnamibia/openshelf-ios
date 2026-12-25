@@ -10,6 +10,29 @@ static NSError *OSPluginStoreError(NSString *message) {
                            userInfo:@{NSLocalizedDescriptionKey: message}];
 }
 
+// Splits a zip entry path into parts. Returns nil when the path has a ".." part.
+static NSArray<NSString *> *OSPluginZipParts(NSString *path) {
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    for (NSString *part in [path componentsSeparatedByString:@"/"]) {
+        if (!part.length || [part isEqualToString:@"."]) continue;
+        if ([part isEqualToString:@".."]) return nil;
+        [parts addObject:part];
+    }
+    return parts;
+}
+
+static BOOL OSPluginZipEntryIgnored(NSString *entryPath) {
+    if ([entryPath hasPrefix:@"__MACOSX/"] || [entryPath hasPrefix:@".git/"] ||
+        [entryPath hasPrefix:@".github/"]) return YES;
+    return [[entryPath lastPathComponent] isEqualToString:@".DS_Store"];
+}
+
+@interface PluginStore ()
++ (NSString *)sanitizedPluginBaseName:(NSString *)name;
++ (NSString *)pluginDirectoryNameFromBaseName:(NSString *)base;
++ (NSString *)pluginDirectoryNameForRootFolder:(NSString *)rootFolder suggestedName:(NSString *)suggestedName;
+@end
+
 @implementation PluginStore
 
 + (NSString *)pluginsDirectory {
@@ -84,14 +107,94 @@ static NSError *OSPluginStoreError(NSString *message) {
     return nil;
 }
 
++ (NSString *)suggestedPluginNameForURLString:(NSString *)urlString {
+    NSString *trimmed = [(urlString ?: @"") stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!trimmed.length) return nil;
+    if ([trimmed rangeOfString:@"://"].location == NSNotFound) {
+        trimmed = [@"https://" stringByAppendingString:trimmed];
+    }
+    NSURLComponents *parts = [NSURLComponents componentsWithString:trimmed];
+    if (!parts) return nil;
+    NSMutableArray<NSString *> *components = [NSMutableArray array];
+    for (NSString *component in [(parts.path ?: @"") componentsSeparatedByString:@"/"]) {
+        if (component.length) [components addObject:component];
+    }
+    if (components.count == 0) return nil;
+    NSString *name = nil;
+    BOOL isZip = [components.lastObject.lowercaseString hasSuffix:@".zip"];
+    if ([[parts.host lowercaseString] isEqualToString:@"github.com"] && components.count >= 2) {
+        // Any GitHub link (repository, branch, archive zip, release asset) uses
+        // the repository name, so ".../archive/HEAD.zip" becomes the repo name.
+        name = components[1];
+        if ([name.lowercaseString hasSuffix:@".zip"]) name = [name substringToIndex:name.length - 4];
+    } else {
+        name = components.lastObject;
+        if (isZip) name = [name substringToIndex:name.length - 4];
+    }
+    if ([name.lowercaseString hasSuffix:@".git"]) name = [name substringToIndex:name.length - 4];
+    return name.length ? name : nil;
+}
+
++ (NSString *)sanitizedPluginBaseName:(NSString *)name {
+    if (![name isKindOfClass:[NSString class]] || name.length == 0) return nil;
+    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"];
+    NSMutableString *out = [NSMutableString stringWithCapacity:name.length];
+    for (NSUInteger i = 0; i < name.length; i++) {
+        unichar c = [name characterAtIndex:i];
+        if (![allowed characterIsMember:c]) c = '-';
+
+        [out appendString:[NSString stringWithCharacters:&c length:1]];
+    }
+    while ([out rangeOfString:@"--"].location != NSNotFound) {
+        [out replaceOccurrencesOfString:@"--" withString:@"-" options:0 range:NSMakeRange(0, out.length)];
+    }
+    NSString *trimmed = [out stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@".-_"]];
+    return trimmed.length ? trimmed : nil;
+}
+
++ (NSString *)pluginDirectoryNameFromBaseName:(NSString *)base {
+    if (!base.length) return nil;
+    if (base.length > 9 && [base.lowercaseString hasSuffix:@".koplugin"]) return base;
+    NSString *directory = [base stringByAppendingString:@".koplugin"];
+    return directory.length > 9 ? directory : nil;
+}
+
++ (NSString *)pluginDirectoryNameForRootFolder:(NSString *)rootFolder suggestedName:(NSString *)suggestedName {
+    NSString *folder = [self sanitizedPluginBaseName:rootFolder];
+    if (folder) {
+        NSRange marker = [folder.lowercaseString rangeOfString:@".koplugin"];
+        if (marker.location != NSNotFound && marker.location > 0) {
+            // "name.koplugin-main": a GitHub archive of a plugin repo.
+            return [folder substringToIndex:marker.location + marker.length];
+        }
+        for (NSString *suffix in @[@"-main", @"-master"]) {
+            if ([folder.lowercaseString hasSuffix:suffix] && folder.length > suffix.length) {
+                folder = [folder substringToIndex:folder.length - suffix.length];
+                break;
+            }
+        }
+    }
+    NSString *hint = [self pluginDirectoryNameFromBaseName:[self sanitizedPluginBaseName:suggestedName]];
+    if (rootFolder.length == 0) return hint ?: @"plugin.koplugin";
+    return hint ?: [self pluginDirectoryNameFromBaseName:folder] ?: @"plugin.koplugin";
+}
+
 + (NSArray<NSString *> *)installPluginsFromZipData:(NSData *)data error:(NSError **)error {
+    return [self installPluginsFromZipData:data suggestedName:nil error:error];
+}
+
++ (NSArray<NSString *> *)installPluginsFromZipData:(NSData *)data
+                                     suggestedName:(NSString *)suggestedName
+                                             error:(NSError **)error {
     NSDictionary<NSString *, NSData *> *entries = [OSZipArchive entriesFromData:data error:error];
     if (!entries) return nil;
 
     NSMutableDictionary<NSString *, NSMutableDictionary<NSString *, NSData *> *> *found = [NSMutableDictionary dictionary];
+
+    // Layout 1: one or more "<name>.koplugin" folders anywhere in the zip.
     for (NSString *entryPath in entries) {
-        if ([entryPath hasPrefix:@"__MACOSX/"] || [entryPath hasPrefix:@".git/"]) continue;
-        NSArray<NSString *> *parts = [entryPath componentsSeparatedByString:@"/"];
+        if (OSPluginZipEntryIgnored(entryPath)) continue;
+        NSArray<NSString *> *parts = OSPluginZipParts(entryPath);
         NSInteger pluginIndex = NSNotFound;
         for (NSUInteger i = 0; i < parts.count; i++) {
             if ([parts[i].lowercaseString hasSuffix:@".koplugin"] && parts[i].length > 9) {
@@ -100,19 +203,10 @@ static NSError *OSPluginStoreError(NSString *message) {
             }
         }
         if (pluginIndex == NSNotFound) continue;
+        NSUInteger first = (NSUInteger)pluginIndex + 1;
+        if (first >= parts.count) continue;
         NSString *pluginDir = parts[(NSUInteger)pluginIndex];
-        NSMutableArray<NSString *> *relParts = [NSMutableArray array];
-        BOOL bad = NO;
-        for (NSUInteger i = (NSUInteger)pluginIndex + 1; i < parts.count; i++) {
-            if (!parts[i].length) continue;
-            if ([parts[i] isEqualToString:@".."] || [parts[i] isEqualToString:@"."]) {
-                bad = YES;
-                break;
-            }
-            [relParts addObject:parts[i]];
-        }
-        if (bad || relParts.count == 0) continue;
-        NSString *rel = [relParts componentsJoinedByString:@"/"];
+        NSString *rel = [[parts subarrayWithRange:NSMakeRange(first, parts.count - first)] componentsJoinedByString:@"/"];
         NSMutableDictionary<NSString *, NSData *> *files = found[pluginDir];
         if (!files) {
             files = [NSMutableDictionary dictionary];
@@ -121,8 +215,65 @@ static NSError *OSPluginStoreError(NSString *message) {
         files[rel] = entries[entryPath];
     }
 
+    // Layout 2: a single plugin whose files do not sit in a .koplugin folder:
+    // main.lua at the top of the zip, or inside one top-level folder (the
+    // layout of GitHub archive downloads, such as "myplugin-main/main.lua").
     if (found.count == 0) {
-        if (error) *error = OSPluginStoreError(@"No .koplugin folder was found in the download. Check that the link points to a KOReader plugin.");
+        BOOL hasRootMain = NO;
+        for (NSString *entryPath in entries) {
+            if (OSPluginZipEntryIgnored(entryPath)) continue;
+            NSArray<NSString *> *parts = OSPluginZipParts(entryPath);
+            if (parts.count == 1 && [parts[0] isEqualToString:@"main.lua"]) {
+                hasRootMain = YES;
+                break;
+            }
+        }
+        if (hasRootMain) {
+            NSMutableDictionary<NSString *, NSData *> *files = [NSMutableDictionary dictionary];
+            for (NSString *entryPath in entries) {
+                if (OSPluginZipEntryIgnored(entryPath)) continue;
+                NSArray<NSString *> *parts = OSPluginZipParts(entryPath);
+                if (!parts.count) continue;
+                files[[parts componentsJoinedByString:@"/"]] = entries[entryPath];
+            }
+            NSString *directory = [self pluginDirectoryNameFromBaseName:[self sanitizedPluginBaseName:suggestedName]] ?: @"plugin.koplugin";
+            found[directory] = files;
+        } else {
+            NSMutableDictionary<NSString *, NSMutableDictionary<NSString *, NSData *> *> *folders = [NSMutableDictionary dictionary];
+            for (NSString *entryPath in entries) {
+                if (OSPluginZipEntryIgnored(entryPath)) continue;
+                NSArray<NSString *> *parts = OSPluginZipParts(entryPath);
+                if (parts.count < 2) continue;
+                NSString *folder = parts[0];
+                NSString *rel = [[parts subarrayWithRange:NSMakeRange(1, parts.count - 1)] componentsJoinedByString:@"/"];
+                if ([rel isEqualToString:@".github"] || [rel hasPrefix:@".github/"]) continue;
+                NSMutableDictionary<NSString *, NSData *> *files = folders[folder];
+                if (!files) {
+                    files = [NSMutableDictionary dictionary];
+                    folders[folder] = files;
+                }
+                files[rel] = entries[entryPath];
+            }
+            for (NSString *folder in folders) {
+                if (!folders[folder][@"main.lua"]) continue;
+                NSString *directory = [self pluginDirectoryNameForRootFolder:folder suggestedName:suggestedName];
+                if (found[directory]) {
+                    NSString *base = [directory substringToIndex:directory.length - 9];
+                    NSString *unique = nil;
+                    NSUInteger n = 2;
+                    do {
+                        unique = [NSString stringWithFormat:@"%@-%lu.koplugin", base, (unsigned long)n];
+                        n++;
+                    } while (found[unique]);
+                    directory = unique;
+                }
+                found[directory] = folders[folder];
+            }
+        }
+    }
+
+    if (found.count == 0) {
+        if (error) *error = OSPluginStoreError(@"No KOReader plugin was found in the download. The zip needs a .koplugin folder, or main.lua at the top of the plugin.");
         return nil;
     }
 
@@ -173,8 +324,9 @@ static NSError *OSPluginStoreError(NSString *message) {
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url
                                                            cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                        timeoutInterval:60.0];
-    [request setValue:@"OpenShelf/1.8 (public-domain ebook downloader for iOS)" forHTTPHeaderField:@"User-Agent"];
+    [request setValue:@"OpenShelf/1.9 (public-domain ebook downloader for iOS)" forHTTPHeaderField:@"User-Agent"];
 
+    NSString *suggestedName = [self suggestedPluginNameForURLString:urlString];
     NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:request
         completionHandler:^(NSData *data, NSURLResponse *response, NSError *failure) {
             NSArray<NSString *> *installed = nil;
@@ -191,7 +343,7 @@ static NSError *OSPluginStoreError(NSString *message) {
                 failure = OSPluginStoreError(@"The download was empty.");
             }
             if (!failure) {
-                installed = [self installPluginsFromZipData:data error:&failure];
+                installed = [self installPluginsFromZipData:data suggestedName:suggestedName error:&failure];
             }
             dispatch_async(dispatch_get_main_queue(), ^{
                 completion(installed, failure);

@@ -186,7 +186,7 @@
 - (void)addPluginTapped {
     UIAlertController *alert = [UIAlertController
         alertControllerWithTitle:@"Add Plugin"
-                         message:@"Enter a link to a KOReader plugin on GitHub (a repository with a .koplugin folder) or a direct link to a .zip file."
+                         message:@"Enter a link to a KOReader plugin on GitHub (a repository with a .koplugin folder, or a plugin with main.lua at the top level) or a direct link to a .zip file."
                   preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
         field.placeholder = @"https://github.com/user/plugin";
@@ -337,7 +337,7 @@
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section == 0) return @"Tap a page in the reader to hide the bars. Tap again to show them.";
     if (section == 1) return @"Search and the home screen include all sources in this list. A custom source must be an OPDS feed. Books from a custom source are downloaded from that source.";
-    if (section == 2) return @"Plugins are add-ons made for KOReader. Add one from a GitHub link. Open Shelf supports a part of the KOReader plugin API: menus, messages, input boxes, downloads and files. A plugin that draws its own full-screen screen will not show that screen.";
+    if (section == 2) return @"Plugins are add-ons made for KOReader. Add one from a GitHub link or a .zip file. Open Shelf supports a part of the KOReader plugin API: menus, messages, dialogs, JSON, URL parsing, settings, downloads and files. A plugin that draws its own full-screen screen will not show that screen.";
     if (section == 4) return @"Built-in books come from Project Gutenberg and Standard Ebooks. Open Shelf has no account and no tracking.";
     return nil;
 }

@@ -3,10 +3,10 @@
 #import "SourceStore.h"
 #include <stdlib.h>
 
-static NSString *const kUserAgent = @"OpenShelf/1.8 (public-domain ebook downloader for iOS)";
+static NSString *const kUserAgent = @"OpenShelf/1.9 (public-domain ebook downloader for iOS)";
 static NSString *const kBrowserUserAgent =
     @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_3 like Mac OS X) AppleWebKit/603.1.30 "
-    @"(KHTML, like Gecko) Version/10.0 Mobile/15E148 Safari/604.1 OpenShelf/1.8";
+    @"(KHTML, like Gecko) Version/10.0 Mobile/15E148 Safari/604.1 OpenShelf/1.9";
 
 typedef void (^GBSourceJobDone)(NSArray<GBBook *> *books, NSString *nextURL, NSError *error);
 typedef NSURLSessionDataTask *(^GBSourceJob)(GBSourceJobDone done);

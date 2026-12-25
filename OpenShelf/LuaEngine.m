@@ -7,7 +7,7 @@
 #import <UIKit/UIKit.h>
 #endif
 
-static NSString *const kLuaEngineUserAgent = @"OpenShelf/1.8 (public-domain ebook downloader for iOS)";
+static NSString *const kLuaEngineUserAgent = @"OpenShelf/1.9 (public-domain ebook downloader for iOS)";
 
 @interface LuaEngine ()
 @property (nonatomic, copy, readwrite) NSString *pluginName;

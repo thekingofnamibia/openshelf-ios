@@ -41,11 +41,41 @@ local function register(name, module)
     package.preload[name] = function() return module end
 end
 
--- gettext: Open Shelf does not translate plugin text.
-local gettext = setmetatable({}, { __call = function(_, s) return s end })
-gettext.ngettext = function(single, plural, n) if n == 1 then return single end return plural end
-gettext.pgettext = function(ctx, s) return s end
-gettext.context = function(ctx) return gettext end
+-- gettext: Open Shelf does not translate plugin text, but plugins can call
+-- the same fields and functions as KOReader's gettext module.
+local gettext = {
+    context = {}, translation = {}, current_lang = "C",
+    dirname = "l10n", textdomain = "koreader",
+}
+local function default_plural(n)
+    if n == 1 then return 0 end
+    return 1
+end
+gettext.getPlural = default_plural
+function gettext.wrapUntranslated(text) return text end
+gettext.wrapUntranslated_nowrap = gettext.wrapUntranslated
+function gettext.changeLang(new_lang)
+    gettext.context = {}
+    gettext.translation = {}
+    gettext.current_lang = "C"
+    if new_lang == nil or new_lang == "" or new_lang == "C" or tostring(new_lang):match("^en") then
+        gettext.getPlural = default_plural
+        return true
+    end
+    gettext.current_lang = tostring(new_lang)
+    gettext.getPlural = default_plural
+    return true
+end
+function gettext.ngettext(msgid, msgid_plural, n)
+    if gettext.getPlural(n) == 0 then return msgid end
+    return msgid_plural
+end
+function gettext.pgettext(msgctxt, msgid) return msgid end
+function gettext.npgettext(msgctxt, msgid, msgid_plural, n)
+    if gettext.getPlural(n) == 0 then return msgid end
+    return msgid_plural
+end
+setmetatable(gettext, { __call = function(_, s) return s end })
 register("gettext", gettext)
 
 -- logger
@@ -125,12 +155,27 @@ local function write_file(path, data)
     return true
 end
 
+local function deep_equal(a, b, seen)
+    if a == b then return true end
+    if type(a) ~= "table" or type(b) ~= "table" then return false end
+    seen = seen or {}
+    if seen[a] == b then return true end
+    seen[a] = b
+    for k, v in pairs(a) do
+        if not deep_equal(v, b[k], seen) then return false end
+    end
+    for k in pairs(b) do
+        if a[k] == nil then return false end
+    end
+    return true
+end
+
 -- util
 local util = {}
 util.trim = trim_str
 util.split = split_str
 util.tableDeepCopy = deep_copy
-util.tableDeepCompare = function(a, b) return deep_copy(a) ~= nil and a == b end
+util.tableDeepCompare = deep_equal
 util.pathExists = file_exists
 util.findString = function(t, s)
     for i, v in ipairs(t) do if v == s then return i end end
@@ -208,8 +253,29 @@ function ffiUtil.splitToChars(text)
     return out
 end
 
+function ffiUtil.realpath(path)
+    if type(path) ~= "string" then return nil end
+    return (path:gsub("/+", "/"))
+end
+
 function ffiUtil.getNonOSBuild() return false end
 register("ffi/util", ffiUtil)
+
+-- Many KOReader plugins call these helpers on util, not on ffi/util.
+util.splitFilePathName = ffiUtil.splitFilePathName
+util.splitFileName = ffiUtil.splitFileName
+util.getFileNameSuffix = ffiUtil.getFileNameSuffix
+util.getLastDirName = ffiUtil.getLastDirName
+util.splitToChars = ffiUtil.splitToChars
+util.joinPath = ffiUtil.joinPath
+util.fileExists = file_exists
+util.getFileSize = ffiUtil.getFileSize
+util.readFromFile = read_file
+util.writeToFile = write_file
+util.realpath = ffiUtil.realpath
+util.cleanFileName = function(name)
+    return (tostring(name):gsub('[\\/:*?"<>|%c]', "_"))
+end
 
 -- libs/libkoreader-lfs: a small part of LuaFileSystem.
 local lfs = {}
@@ -288,6 +354,8 @@ end
 function NetworkMgr:afterWifiAction(callback)
     if type(callback) == "function" then callback() end
 end
+function NetworkMgr:willRerunWhenOnline(callback) return self:runWhenOnline(callback) end
+function NetworkMgr:willRerunWhenConnected(callback) return self:runWhenOnline(callback) end
 function NetworkMgr:setWifiEnable() return true end
 function NetworkMgr:getWifiMenuTable() return nil end
 register("NetworkMgr", NetworkMgr)
@@ -383,8 +451,31 @@ function LuaSettings:hasNotReaderSetting(key)
     return self.data[key] == nil
 end
 
+-- require("luasettings"):open(path) returns a settings object for that file.
+function LuaSettings:open(file)
+    return LuaSettings:new{ file = file }
+end
+
 register("luasettings", LuaSettings)
 G_reader_settings = LuaSettings:new{ file = DATA_DIR .. "/koreader_settings.lua" }
+
+-- ui/downloadmgr: in KOReader this picks a download folder. Open Shelf uses
+-- the download setting, or the books folder when none is set.
+local DownloadMgr = {}
+DownloadMgr.__index = DownloadMgr
+function DownloadMgr:new(from_o)
+    local o = from_o or {}
+    setmetatable(o, self)
+    return o
+end
+function DownloadMgr:chooseDir(dir)
+    local path = dir
+    if not path and G_reader_settings then path = G_reader_settings:readSetting("download_dir") end
+    path = path or BOOKS_DIR
+    if type(self.onConfirm) == "function" then pcall(self.onConfirm, path) end
+    return path
+end
+register("ui/downloadmgr", DownloadMgr)
 
 -- socket.http and ltn12: requests go through the app (NSURLSession).
 local ltn12 = { source = {}, sink = {}, filter = {}, pump = {} }
@@ -478,13 +569,354 @@ function http.request(url_or_request, body, headers)
 end
 register("socket.http", http)
 
+-- socket.url: URL parsing, building and escaping, as in LuaSocket.
+local url = {}
+function url.escape(s)
+    return (tostring(s or ""):gsub("([^A-Za-z0-9_])", function(c)
+        return string.format("%%%02x", string.byte(c))
+    end))
+end
+function url.unescape(s)
+    return (tostring(s or ""):gsub("%%(%x%x)", function(hex)
+        return string.char(tonumber(hex, 16))
+    end))
+end
+function url.parse(u, default)
+    local parsed = {}
+    for k, v in pairs(default or {}) do parsed[k] = v end
+    if type(u) ~= "string" or u == "" then return nil, "invalid url" end
+    u = u:gsub("^([%w][%w%+%-%.]*):", function(s) parsed.scheme = s; return "" end)
+    u = u:gsub("^//([^/%?#]*)", function(a) parsed.authority = a; return "" end)
+    u = u:gsub("#(.*)$", function(f) parsed.fragment = f; return "" end)
+    u = u:gsub("%?(.*)", function(q) parsed.query = q; return "" end)
+    u = u:gsub(";(.*)", function(p) parsed.params = p; return "" end)
+    if u ~= "" then parsed.path = u end
+    local authority = parsed.authority
+    if not authority then return parsed end
+    authority = authority:gsub("^([^@]*)@", function(ui) parsed.userinfo = ui; return "" end)
+    authority = authority:gsub(":([^:%]]*)$", function(p) parsed.port = p; return "" end)
+    if authority ~= "" then parsed.host = authority end
+    local userinfo = parsed.userinfo
+    if not userinfo then return parsed end
+    userinfo = userinfo:gsub(":([^:]*)$", function(p) parsed.password = p; return "" end)
+    parsed.user = userinfo
+    return parsed
+end
+function url.build(parsed)
+    local u = parsed.path or ""
+    if parsed.params then u = u .. ";" .. parsed.params end
+    if parsed.query then u = u .. "?" .. parsed.query end
+    local authority = parsed.authority
+    local host = parsed.host
+    if host then
+        authority = host
+        if parsed.port then authority = authority .. ":" .. tostring(parsed.port) end
+        local userinfo = parsed.userinfo
+        if parsed.user then
+            userinfo = parsed.user
+            if parsed.password then userinfo = userinfo .. ":" .. parsed.password end
+        end
+        if userinfo then authority = userinfo .. "@" .. authority end
+    end
+    if authority then u = "//" .. authority .. u end
+    if parsed.scheme then u = parsed.scheme .. ":" .. u end
+    if parsed.fragment then u = u .. "#" .. parsed.fragment end
+    return u
+end
+function url.parse_path(path)
+    path = path or ""
+    local parsed = {}
+    for seg in path:gmatch("[^/]+") do parsed[#parsed + 1] = url.unescape(seg) end
+    if path:sub(1, 1) == "/" then parsed.is_absolute = 1 end
+    if path:sub(-1) == "/" then parsed.is_directory = 1 end
+    return parsed
+end
+function url.build_path(parsed)
+    local path = table.concat(parsed, "/")
+    if parsed.is_absolute then path = "/" .. path end
+    if parsed.is_directory and path:sub(-1) ~= "/" then path = path .. "/" end
+    return path
+end
+function url.absolute(base_url, relative_url)
+    if type(relative_url) ~= "string" then return nil end
+    if relative_url:match("^%a[%w%+%-%.]*:") then return relative_url end
+    local base = base_url
+    if type(base) == "string" then base = url.parse(base) end
+    if type(base) ~= "table" then return relative_url end
+    if relative_url:sub(1, 2) == "//" then
+        local rel = url.parse(relative_url) or {}
+        rel.scheme = base.scheme
+        return url.build(rel)
+    end
+    local rel = url.parse(relative_url) or {}
+    rel.scheme = base.scheme
+    rel.authority = base.authority
+    rel.host = base.host
+    rel.port = base.port
+    rel.userinfo = base.userinfo
+    rel.user = base.user
+    rel.password = base.password
+    if relative_url:sub(1, 1) == "/" then return url.build(rel) end
+    if rel.path == nil then
+        rel.path = base.path
+        if rel.query == nil and rel.params == nil then
+            rel.query = base.query
+            rel.params = base.params
+        end
+        return url.build(rel)
+    end
+    local base_path = base.path or "/"
+    local dir = base_path:match("^(.*)/") or ""
+    local merged = dir .. "/" .. rel.path
+    local out = {}
+    for seg in merged:gmatch("[^/]+") do
+        if seg == ".." then
+            if #out > 0 then table.remove(out) end
+        elseif seg ~= "." then
+            out[#out + 1] = seg
+        end
+    end
+    local prefix = merged:sub(1, 1) == "/" and "/" or ""
+    rel.path = prefix .. table.concat(out, "/")
+    if relative_url:sub(-1) == "/" and rel.path:sub(-1) ~= "/" then rel.path = rel.path .. "/" end
+    return url.build(rel)
+end
+register("socket.url", url)
+
 local socket = {}
 socket.http = http
+socket.url = url
 socket.TIMEOUT = 60
 function socket.sleep(seconds) os_bridge_sleep(tonumber(seconds) or 0) end
 function socket.gettime() return os.time() end
 function socket.tcp() return nil, "not supported" end
 register("socket", socket)
+
+local socketutil = { _timeout = 60 }
+function socketutil:set_timeout(seconds) self._timeout = tonumber(seconds) or 60 end
+function socketutil:reset_timeout() self._timeout = 60 end
+function socketutil:get_timeout() return self._timeout end
+register("socketutil", socketutil)
+
+-- json: json.decode(text) and json.encode(value), as plugins use them.
+local json = {}
+json.null = setmetatable({}, { __tostring = function() return "null" end })
+
+local function json_error(pos, message)
+    error({ json_error = true, message = "JSON error at position " .. tostring(pos) .. ": " .. message }, 0)
+end
+
+local function json_utf8(cp)
+    if cp < 0x80 then return string.char(cp) end
+    if cp < 0x800 then
+        return string.char(0xC0 + math.floor(cp / 0x40), 0x80 + cp % 0x40)
+    end
+    if cp < 0x10000 then
+        return string.char(0xE0 + math.floor(cp / 0x1000), 0x80 + math.floor(cp / 0x40) % 0x40, 0x80 + cp % 0x40)
+    end
+    return string.char(0xF0 + math.floor(cp / 0x40000), 0x80 + math.floor(cp / 0x1000) % 0x40, 0x80 + math.floor(cp / 0x40) % 0x40, 0x80 + cp % 0x40)
+end
+
+local function json_skip_ws(s, i)
+    local _, e = s:find("^[ \t\r\n]*", i)
+    return (e or i - 1) + 1
+end
+
+local function json_parse_string(s, i)
+    i = i + 1
+    local out = {}
+    while true do
+        local c = s:sub(i, i)
+        if c == "" then json_error(i, "unfinished string") end
+        if c == '"' then return table.concat(out), i + 1 end
+        if c == "\\" then
+            local n = s:sub(i + 1, i + 1)
+            if n == '"' or n == "\\" or n == "/" then out[#out + 1] = n; i = i + 2
+            elseif n == "b" then out[#out + 1] = "\b"; i = i + 2
+            elseif n == "f" then out[#out + 1] = "\f"; i = i + 2
+            elseif n == "n" then out[#out + 1] = "\n"; i = i + 2
+            elseif n == "r" then out[#out + 1] = "\r"; i = i + 2
+            elseif n == "t" then out[#out + 1] = "\t"; i = i + 2
+            elseif n == "u" then
+                local hex = s:sub(i + 2, i + 5)
+                if not hex:match("^%x%x%x%x$") then json_error(i, "bad unicode escape") end
+                local cp = tonumber(hex, 16)
+                i = i + 6
+                if cp >= 0xD800 and cp <= 0xDBFF and s:sub(i, i + 1) == "\\u" then
+                    local hex2 = s:sub(i + 2, i + 5)
+                    if hex2:match("^%x%x%x%x$") then
+                        local low = tonumber(hex2, 16)
+                        if low >= 0xDC00 and low <= 0xDFFF then
+                            cp = 0x10000 + (cp - 0xD800) * 0x400 + (low - 0xDC00)
+                            i = i + 6
+                        end
+                    end
+                end
+                if cp >= 0xD800 and cp <= 0xDFFF then cp = 0xFFFD end
+                out[#out + 1] = json_utf8(cp)
+            else
+                json_error(i, "bad escape character")
+            end
+        elseif c:byte() < 32 then
+            json_error(i, "control character in string")
+        else
+            local j = s:find('[%z\1-\31\\"]', i)
+            if not j then json_error(i, "unfinished string") end
+            out[#out + 1] = s:sub(i, j - 1)
+            i = j
+        end
+    end
+end
+
+local function json_parse_number(s, i)
+    local rest = s:sub(i)
+    local text = rest:match("^-?%d+%.%d+[eE][+-]?%d+") or rest:match("^-?%d+%.%d+")
+        or rest:match("^-?%d+[eE][+-]?%d+") or rest:match("^-?%d+")
+    if not text then json_error(i, "bad value") end
+    local value = tonumber(text)
+    if not value then json_error(i, "bad number") end
+    return value, i + #text
+end
+
+local json_parse_value
+json_parse_value = function(s, i)
+    i = json_skip_ws(s, i)
+    local c = s:sub(i, i)
+    if c == "" then json_error(i, "unexpected end of data") end
+    if c == "{" then
+        local obj = {}
+        i = json_skip_ws(s, i + 1)
+        if s:sub(i, i) == "}" then return obj, i + 1 end
+        while true do
+            i = json_skip_ws(s, i)
+            if s:sub(i, i) ~= '"' then json_error(i, "expected a string key") end
+            local key, next_i = json_parse_string(s, i)
+            i = json_skip_ws(s, next_i)
+            if s:sub(i, i) ~= ":" then json_error(i, "expected ':'") end
+            local val
+            val, i = json_parse_value(s, i + 1)
+            obj[key] = val
+            i = json_skip_ws(s, i)
+            local sep = s:sub(i, i)
+            if sep == "," then i = i + 1
+            elseif sep == "}" then return obj, i + 1
+            else json_error(i, "expected ',' or '}'") end
+        end
+    elseif c == "[" then
+        local arr = {}
+        local n = 0
+        i = json_skip_ws(s, i + 1)
+        if s:sub(i, i) == "]" then return arr, i + 1 end
+        while true do
+            local val
+            val, i = json_parse_value(s, i)
+            n = n + 1
+            -- Keep the place of a null so later items keep their index.
+            if val == nil then val = json.null end
+            arr[n] = val
+            i = json_skip_ws(s, i)
+            local sep = s:sub(i, i)
+            if sep == "," then i = i + 1
+            elseif sep == "]" then return arr, i + 1
+            else json_error(i, "expected ',' or ']'") end
+        end
+    elseif c == '"' then return json_parse_string(s, i)
+    elseif c == "t" and s:sub(i, i + 3) == "true" then return true, i + 4
+    elseif c == "f" and s:sub(i, i + 4) == "false" then return false, i + 5
+    elseif c == "n" and s:sub(i, i + 3) == "null" then return nil, i + 4
+    else return json_parse_number(s, i) end
+end
+
+function json.decode(text)
+    if type(text) ~= "string" then return nil, "Expected a string." end
+    local ok, value, next_i = pcall(json_parse_value, text, 1)
+    if not ok then
+        if type(value) == "table" and value.json_error then return nil, value.message end
+        return nil, tostring(value)
+    end
+    local i = json_skip_ws(text, next_i or 1)
+    if i <= #text then
+        return nil, "JSON error at position " .. tostring(i) .. ": extra data after the value"
+    end
+    return value
+end
+
+local function json_escape_string(s)
+    return (s:gsub('[%z\1-\31\\"]', function(c)
+        if c == '"' then return '\\"' end
+        if c == "\\" then return "\\\\" end
+        if c == "\n" then return "\\n" end
+        if c == "\r" then return "\\r" end
+        if c == "\t" then return "\\t" end
+        if c == "\b" then return "\\b" end
+        if c == "\f" then return "\\f" end
+        return string.format("\\u%04x", string.byte(c))
+    end))
+end
+
+local function json_encode_value(v, seen, depth)
+    if v == json.null then return "null" end
+    local t = type(v)
+    if t == "nil" then return "null" end
+    if t == "boolean" then return v and "true" or "false" end
+    if t == "number" then
+        if v ~= v or v == math.huge or v == -math.huge then return nil, "Cannot encode NaN or infinity." end
+        if v == math.floor(v) and math.abs(v) < 1e18 then return string.format("%.0f", v) end
+        for _, fmt in ipairs({ "%.15g", "%.16g", "%.17g" }) do
+            local num = string.format(fmt, v)
+            if tonumber(num) == v then return num end
+        end
+        return string.format("%.17g", v)
+    end
+    if t == "string" then return '"' .. json_escape_string(v) .. '"' end
+    if t ~= "table" then return nil, "Cannot encode a " .. t .. " value." end
+    if depth > 40 then return nil, "The table is too deep" end
+    if seen[v] then return nil, "The table has a loop" end
+    seen[v] = true
+    local count, max_index, is_array = 0, 0, true
+    for k in pairs(v) do
+        count = count + 1
+        if type(k) == "number" and k >= 1 and math.floor(k) == k then
+            if k > max_index then max_index = k end
+        else
+            is_array = false
+        end
+    end
+    if count == 0 then
+        seen[v] = nil
+        return "{}"
+    end
+    local parts = {}
+    if is_array and max_index == count then
+        for i = 1, count do
+            local enc, err = json_encode_value(v[i], seen, depth + 1)
+            if not enc then seen[v] = nil; return nil, err end
+            parts[i] = enc
+        end
+        seen[v] = nil
+        return "[" .. table.concat(parts, ",") .. "]"
+    end
+    local n = 0
+    for k, item in pairs(v) do
+        if type(k) ~= "string" and type(k) ~= "number" then
+            seen[v] = nil
+            return nil, "A table key must be a string or a number."
+        end
+        local enc, err = json_encode_value(item, seen, depth + 1)
+        if not enc then seen[v] = nil; return nil, err end
+        n = n + 1
+        parts[n] = '"' .. json_escape_string(tostring(k)) .. '":' .. enc
+    end
+    seen[v] = nil
+    return "{" .. table.concat(parts, ",") .. "}"
+end
+
+function json.encode(value)
+    local out, err = json_encode_value(value, {}, 0)
+    if not out then return nil, err end
+    return out
+end
+register("json", json)
 
 -- Geometry, events, fonts.
 local Geom = {}
@@ -550,8 +982,20 @@ local TextView = Widget:extend{ _os_kind = "textview" }
 local TextBoxWidget = Widget:extend{ _os_kind = "textview" }
 local ScrollTextWidget = Widget:extend{ _os_kind = "textview" }
 local Menu = Widget:extend{ _os_kind = "menu" }
-local KeyValuePage = Widget:extend{ _os_kind = "textview" }
-function KeyValuePage:getText() return "" end
+local TextViewer = Widget:extend{ _os_kind = "textview" }
+local ScrollHtmlWidget = Widget:extend{ _os_kind = "textview" }
+local KeyValuePage = Widget:extend{ _os_kind = "keyvalue" }
+function KeyValuePage:getText()
+    local lines = {}
+    for _, pair in ipairs(self.kv_pairs or {}) do
+        if type(pair) == "table" then
+            local key = pair[1] == nil and "" or pair[1]
+            local value = pair[2] == nil and "" or pair[2]
+            lines[#lines + 1] = tostring(key) .. ": " .. tostring(value)
+        end
+    end
+    return table.concat(lines, "\n")
+end
 
 register("ui/widget/container/widgetcontainer", WidgetContainer)
 register("ui/widget/container/framecontainer", FrameContainer)
@@ -572,9 +1016,11 @@ register("ui/widget/inputdialog", InputDialog)
 register("ui/widget/textview", TextView)
 register("ui/widget/textboxwidget", TextBoxWidget)
 register("ui/widget/scrolltextwidget", ScrollTextWidget)
+register("ui/widget/textviewer", TextViewer)
+register("ui/widget/scrollhtmlwidget", ScrollHtmlWidget)
 register("ui/widget/menu", Menu)
 register("ui/widget/keyvaluepage", KeyValuePage)
-for _, name in ipairs({ "ui/widget/button", "ui/widget/iconbutton", "ui/widget/togglebutton", "ui/widget/container/buttoncontainer", "ui/widget/container/rightcontainer", "ui/widget/container/topcontainer", "ui/widget/container/bottomcontainer", "ui/widget/container/leftcontainer", "ui/widget/container/underlinecontainer", "ui/widget/horizontalseparator", "ui/widget/line", "ui/widget/icon", "ui/widget/imagewidget" }) do
+for _, name in ipairs({ "ui/widget/button", "ui/widget/iconbutton", "ui/widget/togglebutton", "ui/widget/container/buttoncontainer", "ui/widget/container/rightcontainer", "ui/widget/container/topcontainer", "ui/widget/container/bottomcontainer", "ui/widget/container/leftcontainer", "ui/widget/container/underlinecontainer", "ui/widget/horizontalseparator", "ui/widget/line", "ui/widget/icon", "ui/widget/imagewidget", "ui/widget/titlebar", "ui/widget/multiinputdialog", "ui/widget/toggleswitch", "ui/widget/spinwidget", "ui/widget/buttontable", "ui/widget/focusmanager", "ui/widget/horizontalspan", "ui/widget/verticalspan", "ui/widget/textwidget", "ui/widget/linewidget", "ui/widget/iconwidget", "ui/widget/checkbutton", "ui/widget/radiobutton" }) do
     register(name, Widget:extend{})
 end
 
@@ -609,19 +1055,59 @@ local function item_text(item)
     return text
 end
 
+-- A dialog can be wrapped in containers (CenterContainer, FrameContainer, ...).
+local function showable_child(w, depth)
+    depth = depth or 0
+    if type(w) ~= "table" or depth > 4 then return nil end
+    if w._os_kind then return w end
+    for i = 1, #w do
+        local child = w[i]
+        if type(child) == "table" then
+            local hit = showable_child(child, depth + 1)
+            if hit then return hit end
+        end
+    end
+    return nil
+end
+
+local function shown_text(widget)
+    local text = widget.text
+    if type(text) ~= "string" then text = widget.html end
+    if type(text) ~= "string" then text = tostring(text or "") end
+    return text
+end
+
+local function kv_pairs_text(widget)
+    if type(widget.kv_pairs) ~= "table" then return shown_text(widget) end
+    local lines = {}
+    for _, pair in ipairs(widget.kv_pairs) do
+        if type(pair) == "table" then
+            local key = pair[1] == nil and "" or pair[1]
+            local value = pair[2] == nil and "" or pair[2]
+            lines[#lines + 1] = tostring(key) .. ": " .. tostring(value)
+        end
+    end
+    return table.concat(lines, "\n")
+end
+
 function UIManager:show(widget)
     if type(widget) ~= "table" then return end
+    if not widget._os_kind then
+        local inner = showable_child(widget)
+        if inner then widget = inner end
+    end
     local kind = widget._os_kind
     if kind == "infomessage" or kind == "textview" then
         local title = type(widget.title) == "string" and widget.title or ""
-        local text = widget.text
-        if type(text) ~= "string" then text = tostring(text or "") end
-        os_bridge_message(title, text)
+        os_bridge_message(title, shown_text(widget))
+        if type(widget.dismiss_callback) == "function" then pcall(widget.dismiss_callback) end
+    elseif kind == "keyvalue" then
+        local title = type(widget.title) == "string" and widget.title or ""
+        os_bridge_message(title, kv_pairs_text(widget))
         if type(widget.dismiss_callback) == "function" then pcall(widget.dismiss_callback) end
     elseif kind == "confirmbox" then
         local title = type(widget.title) == "string" and widget.title or ""
-        local text = widget.text
-        if type(text) ~= "string" then text = tostring(text or "") end
+        local text = shown_text(widget)
         local ok = os_bridge_confirm(title, text, widget.ok_text or "OK", widget.cancel_text or "Cancel")
         if ok then
             if type(widget.ok_callback) == "function" then pcall(widget.ok_callback) end
@@ -688,6 +1174,7 @@ function UIManager:show(widget)
 end
 
 function UIManager:close() end
+function UIManager:askForRestart() end
 function UIManager:showMessage(text) os_bridge_message("", tostring(text)) end
 function UIManager:nextTick(fn) if type(fn) == "function" then pcall(fn) end end
 function UIManager:scheduleIn(delay, fn) if type(fn) == "function" then pcall(fn) end end
@@ -842,6 +1329,9 @@ function OS_Prepare(plugin_dir, plugin_name)
     if plugin_class.disabled then
         return false, "This plugin is disabled in its main.lua file."
     end
+    -- KOReader sets these fields on the plugin class before it makes the instance.
+    plugin_class.path = plugin_dir
+    plugin_class.name = plugin_name
 
     local ui = {
         menu = {
