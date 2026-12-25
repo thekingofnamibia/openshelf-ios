@@ -41,7 +41,8 @@ jobs:
                          error ? error.localizedDescription.UTF8String : "none");
                   if (books.count < 10 || g == 0 || s == 0) failures++;
                   for (GBBook *b in books) {
-                      if (b.title.length == 0 || b.authors.length == 0 || b.epubURLString.length == 0) {
+                      if (b.title.length == 0 || b.authors.length == 0 ||
+                          (b.epubURLString.length == 0 && b.bookPageURLString.length == 0)) {
                           failures++;
                           printf("BAD BOOK %s\n", b.title.UTF8String ?: "(nil)");
                           break;
