@@ -1,0 +1,170 @@
+name: Reader test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 16.4
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '16.4'
+
+      - name: Extract reader script
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import re
+          src = open('OpenShelf/ReaderViewController.m', encoding='utf-8').read()
+          m = re.search(r'static NSString \*OSReaderLayoutScript\(void\) \{\s*return (.*?);\n\}', src, re.S)
+          parts = re.findall(r'@?"((?:[^"\\]|\\.)*)"', m.group(1))
+          js = ''.join(parts).encode().decode('unicode_escape')
+          open('layout.js', 'w', encoding='utf-8').write(js)
+          paras = ''.join('<p>It was the best of times, it was the worst of times, it was the age of wisdom, it was the age of foolishness, it was the epoch of belief, it was the epoch of incredulity.</p>' for _ in range(120))
+          html = '<html><head><meta name="viewport" content="width=device-width, initial-scale=1"/><title>T</title></head><body><h1>Chapter 1</h1>' + paras + '</body></html>'
+          open('chapter.html', 'w', encoding='utf-8').write(html)
+          PY
+
+      - name: WebKit layout test
+        shell: bash
+        run: |
+          cat > layout_test.m <<'EOF'
+          #import <Foundation/Foundation.h>
+          #import <WebKit/WebKit.h>
+          #import <AppKit/AppKit.h>
+
+          static void spin(double seconds) {
+              NSDate *end = [NSDate dateWithTimeIntervalSinceNow:seconds];
+              while ([end timeIntervalSinceNow] > 0) {
+                  [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+              }
+          }
+
+          static id evalJS(WKWebView *web, NSString *js) {
+              __block id out = nil;
+              __block BOOL done = NO;
+              [web evaluateJavaScript:js completionHandler:^(id result, NSError *error) {
+                  out = error ? [NSString stringWithFormat:@"ERROR %@", error] : result;
+                  done = YES;
+              }];
+              NSDate *end = [NSDate dateWithTimeIntervalSinceNow:10.0];
+              while (!done && [end timeIntervalSinceNow] > 0) spin(0.02);
+              return out;
+          }
+
+          int main(int argc, const char *argv[]) {
+              @autoreleasepool {
+                  [NSApplication sharedApplication];
+                  [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+                  NSString *js = [NSString stringWithContentsOfFile:@"layout.js" encoding:NSUTF8StringEncoding error:nil];
+                  NSString *htmlPath = [[NSFileManager defaultManager] currentDirectoryPath];
+                  htmlPath = [htmlPath stringByAppendingPathComponent:@"chapter.html"];
+                  NSURL *dirURL = [NSURL fileURLWithPath:[[NSFileManager defaultManager] currentDirectoryPath]];
+
+                  WKWebView *web = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 375, 667)];
+                  NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 375, 667)
+                                                                 styleMask:NSWindowStyleMaskBorderless
+                                                                   backing:NSBackingStoreBuffered
+                                                                     defer:NO];
+                  window.contentView = web;
+                  __block BOOL loaded = NO;
+                  [web loadFileURL:[NSURL fileURLWithPath:htmlPath] allowingReadAccessToURL:dirURL];
+                  NSDate *end = [NSDate dateWithTimeIntervalSinceNow:15.0];
+                  while (!web.isLoading && !loaded && [end timeIntervalSinceNow] > 0) spin(0.05);
+                  spin(1.5);
+
+                  int failures = 0;
+                  printf("inner %s x %s\n", [[evalJS(web, @"String(window.innerWidth)") description] UTF8String],
+                         [[evalJS(web, @"String(window.innerHeight)") description] UTF8String]);
+                  if ([evalJS(web, @"window.innerWidth") intValue] != 375) failures++;
+                  evalJS(web, js);
+                  id pagesLight = evalJS(web, @"OSReaderLayout('light', 1.0)");
+                  spin(0.2);
+                  NSString *geo = evalJS(web, @"JSON.stringify({pages: OSReaderPages, sw: document.documentElement.scrollWidth, bw: document.body.getBoundingClientRect().width, bh: document.body.getBoundingClientRect().height, cw: getComputedStyle(document.body).columnWidth, bg: getComputedStyle(document.body).backgroundColor})");
+                  printf("light 1.0 pages=%s %s\n", [[pagesLight description] UTF8String], [geo UTF8String]);
+                  NSDictionary *g = [NSJSONSerialization JSONObjectWithData:[geo dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+                  int pages = [g[@"pages"] intValue];
+                  if (pages < 2) failures++;
+                  if (abs([g[@"sw"] intValue] - pages * 375) > 2) failures++;
+                  if (abs([g[@"bw"] doubleValue] - 375.0) > 1.0) failures++;
+                  if (abs([g[@"bh"] doubleValue] - 667.0) > 1.0) failures++;
+
+                  id pagesBig = evalJS(web, @"OSReaderLayout('light', 1.4)");
+                  spin(0.2);
+                  NSString *geoBig = evalJS(web, @"JSON.stringify({pages: OSReaderPages, sw: document.documentElement.scrollWidth, bw: document.body.getBoundingClientRect().width, bh: document.body.getBoundingClientRect().height})");
+                  printf("light 1.4 pages=%s %s\n", [[pagesBig description] UTF8String], [geoBig UTF8String]);
+                  NSDictionary *gb = [NSJSONSerialization JSONObjectWithData:[geoBig dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+                  if ([gb[@"pages"] intValue] <= pages) failures++;
+                  if (abs([gb[@"bw"] doubleValue] - 375.0) > 1.0) failures++;
+                  if (abs([gb[@"bh"] doubleValue] - 667.0) > 1.0) failures++;
+                  if (abs([gb[@"sw"] intValue] - [gb[@"pages"] intValue] * 375) > 2) failures++;
+
+                  evalJS(web, @"OSReaderLayout('dark', 1.0)");
+                  spin(0.2);
+                  NSString *dark = evalJS(web, @"JSON.stringify({bg: getComputedStyle(document.body).backgroundColor, color: getComputedStyle(document.body).color, pages: OSReaderPages})");
+                  printf("dark 1.0 %s\n", [dark UTF8String]);
+                  NSDictionary *gd = [NSJSONSerialization JSONObjectWithData:[dark dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+                  if ([gd[@"bg"] isEqualToString:@"rgb(255, 255, 255)"]) failures++;
+
+                  evalJS(web, @"OSReaderLayout('sepia', 1.0)");
+                  spin(0.2);
+                  NSString *sepia = evalJS(web, @"JSON.stringify({bg: getComputedStyle(document.body).backgroundColor})");
+                  printf("sepia 1.0 %s\n", [sepia UTF8String]);
+
+                  printf("RESULT failures=%d\n", failures);
+                  return failures ? 1 : 0;
+              }
+          }
+          EOF
+          clang -fobjc-arc -Wall -framework Foundation -framework WebKit -framework AppKit layout_test.m -o layout_test
+          ./layout_test
+
+      - name: Viewport meta test
+        shell: bash
+        run: |
+          cat > meta_test.m <<'EOF'
+          #import <Foundation/Foundation.h>
+          #import "OpenShelf/EPUBReader.m"
+
+          static int check(NSString *label, NSString *html, BOOL expectMeta) {
+              NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:[label stringByAppendingString:@".xhtml"]];
+              [html writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+              EPUBEnsureViewportMeta(path);
+              NSString *out = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+              BOOL has = [out rangeOfString:@"name=\"viewport\""].location != NSNotFound;
+              BOOL ok = (has == expectMeta);
+              BOOL order = [out rangeOfString:@"<head>"].location != NSNotFound;
+              printf("%s: meta=%d expect=%d first=%s\n", label.UTF8String, has, expectMeta,
+                     [[out substringToIndex:MIN(out.length, (NSUInteger)90)] UTF8String]);
+              if (expectMeta && !order) ok = NO;
+              if (expectMeta) {
+                  NSRange m = [out rangeOfString:@"name=\"viewport\""];
+                  NSRange b = [out rangeOfString:@"<body"];
+                  if (b.location != NSNotFound && b.location < m.location) ok = NO;
+              }
+              return ok ? 0 : 1;
+          }
+
+          int main(void) {
+              @autoreleasepool {
+                  int failures = 0;
+                  failures += check(@"plain", @"<html><head><title>A</title></head><body><p>Hi</p></body></html>", YES);
+                  failures += check(@"header-trap", @"<html><header>no</header><head><title>A</title></head><body>x</body></html>", YES);
+                  failures += check(@"existing", @"<html><head><meta name=\"viewport\" content=\"width=980\"/></head><body>x</body></html>", YES);
+                  NSString *out = [NSString stringWithContentsOfFile:[NSTemporaryDirectory() stringByAppendingPathComponent:@"existing.xhtml"] encoding:NSUTF8StringEncoding error:nil];
+                  if ([out rangeOfString:@"width=980"].location == NSNotFound) failures++;
+                  if ([[out componentsSeparatedByString:@"name=\"viewport\""] count] != 2) failures++;
+                  failures += check(@"no-head", @"<html><body><p>No head</p></body></html>", NO);
+                  printf("META RESULT failures=%d\n", failures);
+                  return failures ? 1 : 0;
+              }
+          }
+          EOF
+          clang -fobjc-arc -Wall -lz -framework Foundation meta_test.m -o meta_test
+          ./meta_test
