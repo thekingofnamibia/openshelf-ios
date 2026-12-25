@@ -101,8 +101,8 @@ jobs:
                   printf("light 1.4 pages=%s %s\n", [[pagesBig description] UTF8String], [geoBig UTF8String]);
                   NSDictionary *gb = [NSJSONSerialization JSONObjectWithData:[geoBig dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
                   if ([gb[@"pages"] intValue] <= pages) failures++;
-                  if (abs([gb[@"bw"] doubleValue] - 375.0) > 1.0) failures++;
-                  if (abs([gb[@"bh"] doubleValue] - 667.0) > 1.0) failures++;
+                  if (abs([gb[@"bw"] doubleValue] * 1.4 - 375.0) > 1.0) failures++;
+                  if (abs([gb[@"bh"] doubleValue] * 1.4 - 667.0) > 1.0) failures++;
                   if (abs([gb[@"sw"] intValue] - [gb[@"pages"] intValue] * 375) > 2) failures++;
 
                   evalJS(web, @"OSReaderLayout('dark', 1.0)");

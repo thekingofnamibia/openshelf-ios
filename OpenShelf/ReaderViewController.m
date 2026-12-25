@@ -116,7 +116,7 @@ static NSString *OSReaderLayoutScript(void) {
         "    if (last) {\n"
         "      var rect = last.getBoundingClientRect();\n"
         "      if (rect.width > 0 || rect.height > 0) {\n"
-        "        var right = rect.right + (window.pageXOffset || 0);\n"
+        "        var right = (rect.right + (window.pageXOffset || 0)) * z;\n"
         "        pages = Math.max(1, Math.ceil((right + pad * z - 1) / vw));\n"
         "      }\n"
         "    }\n"
