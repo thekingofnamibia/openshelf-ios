@@ -324,7 +324,7 @@ static BOOL OSPluginZipEntryIgnored(NSString *entryPath) {
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url
                                                            cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                        timeoutInterval:60.0];
-    [request setValue:@"OpenShelf/1.9 (public-domain ebook downloader for iOS)" forHTTPHeaderField:@"User-Agent"];
+    [request setValue:@"OpenShelf/1.10 (public-domain ebook downloader for iOS)" forHTTPHeaderField:@"User-Agent"];
 
     NSString *suggestedName = [self suggestedPluginNameForURLString:urlString];
     NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:request

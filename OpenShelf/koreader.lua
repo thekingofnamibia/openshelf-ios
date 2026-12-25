@@ -101,6 +101,18 @@ local OS_PATHS = os_bridge_paths()
 OS_PLUGIN_DIR = OS_PATHS.plugin_dir
 local DATA_DIR = OS_PATHS.data_dir
 local BOOKS_DIR = OS_PATHS.books_dir
+local HOME_DIR = OS_PATHS.home_dir or BOOKS_DIR
+local SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_DPI = 600, 800, 167
+if type(os_bridge_screen_size) == "function" then
+    local ok, w, h, dpi = pcall(os_bridge_screen_size)
+    if ok then
+        w, h, dpi = tonumber(w), tonumber(h), tonumber(dpi)
+        if w and h and w > 0 and h > 0 then
+            SCREEN_WIDTH, SCREEN_HEIGHT = w, h
+            if dpi and dpi > 0 then SCREEN_DPI = dpi end
+        end
+    end
+end
 
 -- Small helpers.
 local function trim_str(s)
@@ -255,7 +267,24 @@ end
 
 function ffiUtil.realpath(path)
     if type(path) ~= "string" then return nil end
-    return (path:gsub("/+", "/"))
+    if path == "" then return path end
+    local absolute = path:sub(1, 1) == "/"
+    local parts = {}
+    for part in path:gmatch("[^/]+") do
+        if part == ".." then
+            if #parts > 0 and parts[#parts] ~= ".." then
+                table.remove(parts)
+            elseif not absolute then
+                parts[#parts + 1] = ".."
+            end
+        elseif part ~= "." then
+            parts[#parts + 1] = part
+        end
+    end
+    local out = table.concat(parts, "/")
+    if absolute then return "/" .. out end
+    if out == "" then return "." end
+    return out
 end
 
 function ffiUtil.getNonOSBuild() return false end
@@ -320,9 +349,13 @@ register("datastorage", DataStorage)
 local Device = {
     isKindle = false, isKobo = false, isAndroid = false, isLinux = false,
     isOSX = false, isWin = false, isDesktop = false, isEink = false,
-    isAlwaysPortrait = false, isTouchDevice = true, model = "OpenShelf",
+    isAlwaysPortrait = false, model = "OpenShelf",
     screen_saver_mode = false, hasBattery = true, hasKeyboard = false,
+    home_dir = HOME_DIR, display_dpi = SCREEN_DPI,
 }
+function Device:isTouchDevice() return true end
+function Device:hasMultitouch() return true end
+function Device:hasGSensor() return false end
 function Device:hasEinkScreen() return false end
 function Device:hasFrontlight() return false end
 function Device:hasNaturalLight() return false end
@@ -332,7 +365,12 @@ function Device:hasColorScreen() return true end
 function Device:canRestart() return false end
 function Device:isCharging() return false end
 function Device:getBatteryLevel() return 100 end
-function Device:getDeviceScreenDpi() return 300 end
+function Device:getDeviceScreenDpi() return self.display_dpi or SCREEN_DPI end
+function Device:getDeviceScreenDPI() return self.display_dpi or SCREEN_DPI end
+function Device:setScreenDPI(dpi)
+    if Device.screen then Device.screen:setDPI(dpi) end
+    self.display_dpi = (Device.screen and Device.screen:getDPI()) or SCREEN_DPI
+end
 function Device:getModel() return "OpenShelf" end
 function Device:getKeyRepeat() return 0.5 end
 function Device:setIgnoreInput() end
@@ -470,10 +508,27 @@ function DownloadMgr:new(from_o)
 end
 function DownloadMgr:chooseDir(dir)
     local path = dir
-    if not path and G_reader_settings then path = G_reader_settings:readSetting("download_dir") end
+    if not path and G_reader_settings then
+        local download_dir = G_reader_settings:readSetting("download_dir")
+        if download_dir then
+            path = ffiUtil.realpath(download_dir .. "/..") or download_dir
+        else
+            path = G_reader_settings:readSetting("lastdir")
+        end
+    end
     path = path or BOOKS_DIR
-    if type(self.onConfirm) == "function" then pcall(self.onConfirm, path) end
-    return path
+    local PathChooserClass = require("ui/widget/pathchooser")
+    local chooser = PathChooserClass:new{
+        title = self.title,
+        select_file = false,
+        show_files = false,
+        path = path,
+        onConfirm = function(dir_path)
+            if type(self.onConfirm) == "function" then self.onConfirm(dir_path) end
+        end,
+    }
+    require("ui/uimanager"):show(chooser)
+    return chooser
 end
 register("ui/downloadmgr", DownloadMgr)
 
@@ -918,6 +973,597 @@ function json.encode(value)
 end
 register("json", json)
 
+-- ffi/sha2: hashes and HMAC, as in KOReader's ffi/sha2 module.
+-- In the app, os_bridge_hash makes the hash with the system library.
+-- The pure Lua code below gives the same results when it is missing.
+do
+    local sha2 = {}
+
+    local function sha_band(a, b)
+        local res, bit = 0, 1
+        while a > 0 and b > 0 do
+            local ra = a % 2
+            local rb = b % 2
+            if ra == 1 and rb == 1 then res = res + bit end
+            a = (a - ra) / 2
+            b = (b - rb) / 2
+            bit = bit * 2
+        end
+        return res
+    end
+
+    local function sha_bor(a, b)
+        local res, bit = 0, 1
+        while a > 0 or b > 0 do
+            local ra = a % 2
+            local rb = b % 2
+            if ra == 1 or rb == 1 then res = res + bit end
+            a = (a - ra) / 2
+            b = (b - rb) / 2
+            bit = bit * 2
+        end
+        return res
+    end
+
+    local function sha_bxor(a, b)
+        local res, bit = 0, 1
+        while a > 0 or b > 0 do
+            local ra = a % 2
+            local rb = b % 2
+            if ra ~= rb then res = res + bit end
+            a = (a - ra) / 2
+            b = (b - rb) / 2
+            bit = bit * 2
+        end
+        return res
+    end
+
+    local function sha_add(...)
+        local sum = 0
+        for i = 1, select("#", ...) do sum = sum + select(i, ...) end
+        return sum % 4294967296
+    end
+
+    local function sha_rotl(x, n)
+        return ((x * 2 ^ n) % 4294967296) + math.floor(x / 2 ^ (32 - n))
+    end
+
+    local function sha_rotr(x, n)
+        return math.floor(x / 2 ^ n) + (x % 2 ^ n) * 2 ^ (32 - n)
+    end
+
+    local function sha_pack_be32(n)
+        n = n % 4294967296
+        local b4 = n % 256; n = (n - b4) / 256
+        local b3 = n % 256; n = (n - b3) / 256
+        local b2 = n % 256; n = (n - b2) / 256
+        local b1 = n % 256
+        return string.char(b1, b2, b3, b4)
+    end
+
+    local function sha_pack_le32(n)
+        n = n % 4294967296
+        local b1 = n % 256; n = (n - b1) / 256
+        local b2 = n % 256; n = (n - b2) / 256
+        local b3 = n % 256; n = (n - b3) / 256
+        local b4 = n % 256
+        return string.char(b1, b2, b3, b4)
+    end
+
+    local function sha_read_be32(s, i)
+        local b1, b2, b3, b4 = string.byte(s, i, i + 3)
+        return b1 * 16777216 + b2 * 65536 + b3 * 256 + b4
+    end
+
+    local function sha_read_le32(s, i)
+        local b1, b2, b3, b4 = string.byte(s, i, i + 3)
+        return b1 + b2 * 256 + b3 * 65536 + b4 * 16777216
+    end
+
+    local SHA256_K = {
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5,
+        0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+        0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc,
+        0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+        0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3,
+        0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5,
+        0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+        0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    }
+    local SHA512_K_HI = {
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5,
+        0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+        0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc,
+        0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+        0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3,
+        0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5,
+        0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+        0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+        0xca273ece, 0xd186b8c7, 0xeada7dd6, 0xf57d4f7f,
+        0x06f067aa, 0x0a637dc5, 0x113f9804, 0x1b710b35,
+        0x28db77f5, 0x32caab7b, 0x3c9ebe0a, 0x431d67c4,
+        0x4cc5d4be, 0x597f299c, 0x5fcb6fab, 0x6c44198c,
+    }
+    local SHA512_K_LO = {
+        0xd728ae22, 0x23ef65cd, 0xec4d3b2f, 0x8189dbbc,
+        0xf348b538, 0xb605d019, 0xaf194f9b, 0xda6d8118,
+        0xa3030242, 0x45706fbe, 0x4ee4b28c, 0xd5ffb4e2,
+        0xf27b896f, 0x3b1696b1, 0x25c71235, 0xcf692694,
+        0x9ef14ad2, 0x384f25e3, 0x8b8cd5b5, 0x77ac9c65,
+        0x592b0275, 0x6ea6e483, 0xbd41fbd4, 0x831153b5,
+        0xee66dfab, 0x2db43210, 0x98fb213f, 0xbeef0ee4,
+        0x3da88fc2, 0x930aa725, 0xe003826f, 0x0a0e6e70,
+        0x46d22ffc, 0x5c26c926, 0x5ac42aed, 0x9d95b3df,
+        0x8baf63de, 0x3c77b2a8, 0x47edaee6, 0x1482353b,
+        0x4cf10364, 0xbc423001, 0xd0f89791, 0x0654be30,
+        0xd6ef5218, 0x5565a910, 0x5771202a, 0x32bbd1b8,
+        0xb8d2d0c8, 0x5141ab53, 0xdf8eeb99, 0xe19b48a8,
+        0xc5c95a63, 0xe3418acb, 0x7763e373, 0xd6b2b8a3,
+        0x5defb2fc, 0x43172f60, 0xa1f0ab72, 0x1a6439ec,
+        0x23631e28, 0xde82bde9, 0xb2c67915, 0xe372532b,
+        0xea26619c, 0x21c0c207, 0xcde0eb1e, 0xee6ed178,
+        0x72176fba, 0xa2c898a6, 0xbef90dae, 0x131c471b,
+        0x23047d84, 0x40c72493, 0x15c9bebc, 0x9c100d4c,
+        0xcb3e42b6, 0xfc657e2a, 0x3ad6faec, 0x4a475817,
+    }
+    local SHA256_IV = {
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    }
+    local SHA224_IV = {
+        0xc1059ed8, 0x367cd507, 0x3070dd17, 0xf70e5939,
+        0xffc00b31, 0x68581511, 0x64f98fa7, 0xbefa4fa4,
+    }
+    local SHA512_IV_HI = {
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    }
+    local SHA512_IV_LO = {
+        0xf3bcc908, 0x84caa73b, 0xfe94f82b, 0x5f1d36f1,
+        0xade682d1, 0x2b3e6c1f, 0xfb41bd6b, 0x137e2179,
+    }
+    local SHA384_IV_HI = {
+        0xcbbb9d5d, 0x629a292a, 0x9159015a, 0x152fecd8,
+        0x67332667, 0x8eb44a87, 0xdb0c2e0d, 0x47b5481d,
+    }
+    local SHA384_IV_LO = {
+        0xc1059ed8, 0x367cd507, 0x3070dd17, 0xf70e5939,
+        0xffc00b31, 0x68581511, 0x64f98fa7, 0xbefa4fa4,
+    }
+    local SHA512_224_IV_HI = {
+        0x8c3d37c8, 0x73e19966, 0x1dfab7ae, 0x679dd514,
+        0x0f6d2b69, 0x77e36f73, 0x3f9d85a8, 0x1112e6ad,
+    }
+    local SHA512_224_IV_LO = {
+        0x19544da2, 0x89dcd4d6, 0x32ff9c82, 0x582f9fcf,
+        0x7bd44da8, 0x04c48942, 0x6a1d36c8, 0x91d692a1,
+    }
+    local SHA512_256_IV_HI = {
+        0x22312194, 0x9f555fa3, 0x2393b86b, 0x96387719,
+        0x96283ee2, 0xbe5e1e25, 0x2b0199fc, 0x0eb72ddc,
+    }
+    local SHA512_256_IV_LO = {
+        0xfc2bf72c, 0xc84c64c2, 0x6f53b151, 0x5940eabd,
+        0xa88effe3, 0x53863992, 0x2c85b8aa, 0x81c52ca2,
+    }
+
+    local MD5_S = {
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+        5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+        4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+        6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+    }
+    local MD5_K = {}
+    for i = 1, 64 do MD5_K[i] = math.floor(math.abs(math.sin(i)) * 4294967296) end
+
+    local function md5_raw(message)
+        local msg = message .. string.char(128)
+        local bitlen = #message * 8
+        local pad = (56 - (#msg % 64)) % 64
+        msg = msg .. string.rep(string.char(0), pad)
+            .. sha_pack_le32(bitlen % 4294967296) .. sha_pack_le32(math.floor(bitlen / 4294967296))
+        local a0, b0, c0, d0 = 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476
+        for offset = 1, #msg, 64 do
+            local M = {}
+            for i = 0, 15 do M[i] = sha_read_le32(msg, offset + i * 4) end
+            local A, B, C, D = a0, b0, c0, d0
+            for i = 0, 63 do
+                local F, g
+                if i < 16 then
+                    F = sha_bxor(D, sha_band(B, sha_bxor(C, D)))
+                    g = i
+                elseif i < 32 then
+                    F = sha_bxor(C, sha_band(D, sha_bxor(B, C)))
+                    g = (5 * i + 1) % 16
+                elseif i < 48 then
+                    F = sha_bxor(sha_bxor(B, C), D)
+                    g = (3 * i + 5) % 16
+                else
+                    F = sha_bxor(C, sha_bor(B, 4294967295 - D))
+                    g = (7 * i) % 16
+                end
+                local rotated = sha_rotl(sha_add(A, F, MD5_K[i + 1], M[g]), MD5_S[i + 1])
+                A, B, C, D = D, sha_add(B, rotated), B, C
+            end
+            a0 = sha_add(a0, A); b0 = sha_add(b0, B)
+            c0 = sha_add(c0, C); d0 = sha_add(d0, D)
+        end
+        return sha_pack_le32(a0) .. sha_pack_le32(b0) .. sha_pack_le32(c0) .. sha_pack_le32(d0)
+    end
+
+    local function sha1_raw(message)
+        local h0, h1, h2, h3, h4 = 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0
+        local msg = message .. string.char(128)
+        local bitlen = #message * 8
+        local pad = (56 - (#msg % 64)) % 64
+        msg = msg .. string.rep(string.char(0), pad)
+            .. sha_pack_be32(math.floor(bitlen / 4294967296)) .. sha_pack_be32(bitlen % 4294967296)
+        for offset = 1, #msg, 64 do
+            local W = {}
+            for i = 1, 16 do W[i] = sha_read_be32(msg, offset + (i - 1) * 4) end
+            for i = 17, 80 do
+                W[i] = sha_rotl(sha_bxor(sha_bxor(W[i - 3], W[i - 8]), sha_bxor(W[i - 14], W[i - 16])), 1)
+            end
+            local a, b, c, d, e = h0, h1, h2, h3, h4
+            for i = 1, 80 do
+                local f, k
+                if i <= 20 then
+                    f = sha_bxor(sha_band(b, c), sha_band(4294967295 - b, d)); k = 0x5a827999
+                elseif i <= 40 then
+                    f = sha_bxor(sha_bxor(b, c), d); k = 0x6ed9eba1
+                elseif i <= 60 then
+                    f = sha_bor(sha_band(b, c), sha_bor(sha_band(b, d), sha_band(c, d))); k = 0x8f1bbcdc
+                else
+                    f = sha_bxor(sha_bxor(b, c), d); k = 0xca62c1d6
+                end
+                local temp = sha_add(sha_rotl(a, 5), f, e, k, W[i])
+                e = d; d = c; c = sha_rotl(b, 30); b = a; a = temp
+            end
+            h0 = sha_add(h0, a); h1 = sha_add(h1, b); h2 = sha_add(h2, c)
+            h3 = sha_add(h3, d); h4 = sha_add(h4, e)
+        end
+        return sha_pack_be32(h0) .. sha_pack_be32(h1) .. sha_pack_be32(h2)
+            .. sha_pack_be32(h3) .. sha_pack_be32(h4)
+    end
+
+    local function sha256_raw(message, is224)
+        local H = {}
+        local IV = is224 and SHA224_IV or SHA256_IV
+        for i = 1, 8 do H[i] = IV[i] end
+        local msg = message .. string.char(128)
+        local bitlen = #message * 8
+        local pad = (56 - (#msg % 64)) % 64
+        msg = msg .. string.rep(string.char(0), pad)
+            .. sha_pack_be32(math.floor(bitlen / 4294967296)) .. sha_pack_be32(bitlen % 4294967296)
+        for offset = 1, #msg, 64 do
+            local W = {}
+            for i = 1, 16 do W[i] = sha_read_be32(msg, offset + (i - 1) * 4) end
+            for i = 17, 64 do
+                local x = W[i - 15]
+                local s0 = sha_bxor(sha_bxor(sha_rotr(x, 7), sha_rotr(x, 18)), math.floor(x / 8))
+                x = W[i - 2]
+                local s1 = sha_bxor(sha_bxor(sha_rotr(x, 17), sha_rotr(x, 19)), math.floor(x / 1024))
+                W[i] = sha_add(W[i - 16], s0, W[i - 7], s1)
+            end
+            local a, b, c, d, e, f, g, h = H[1], H[2], H[3], H[4], H[5], H[6], H[7], H[8]
+            for i = 1, 64 do
+                local S1 = sha_bxor(sha_bxor(sha_rotr(e, 6), sha_rotr(e, 11)), sha_rotr(e, 25))
+                local ch = sha_bxor(sha_band(e, f), sha_band(4294967295 - e, g))
+                local t1 = sha_add(h, S1, ch, SHA256_K[i], W[i])
+                local S0 = sha_bxor(sha_bxor(sha_rotr(a, 2), sha_rotr(a, 13)), sha_rotr(a, 22))
+                local maj = sha_bxor(sha_bxor(sha_band(a, b), sha_band(a, c)), sha_band(b, c))
+                local t2 = sha_add(S0, maj)
+                h = g; g = f; f = e
+                e = sha_add(d, t1)
+                d = c; c = b; b = a
+                a = sha_add(t1, t2)
+            end
+            H[1] = sha_add(H[1], a); H[2] = sha_add(H[2], b)
+            H[3] = sha_add(H[3], c); H[4] = sha_add(H[4], d)
+            H[5] = sha_add(H[5], e); H[6] = sha_add(H[6], f)
+            H[7] = sha_add(H[7], g); H[8] = sha_add(H[8], h)
+        end
+        local out = {}
+        local count = is224 and 7 or 8
+        for i = 1, count do out[i] = sha_pack_be32(H[i]) end
+        return table.concat(out)
+    end
+
+    local function sha_add64(ah, al, bh, bl)
+        local lo = al + bl
+        local carry = 0
+        if lo >= 4294967296 then lo = lo - 4294967296; carry = 1 end
+        return (ah + bh + carry) % 4294967296, lo
+    end
+
+    local function sha_rrot64(hi, lo, n)
+        if n >= 32 then
+            hi, lo = lo, hi
+            n = n - 32
+        end
+        if n == 0 then return hi, lo end
+        local p = 2 ^ n
+        local q = 2 ^ (32 - n)
+        return math.floor(hi / p) + (lo % p) * q, math.floor(lo / p) + (hi % p) * q
+    end
+
+    local function sha_shr64(hi, lo, n)
+        if n >= 32 then return 0, math.floor(hi / 2 ^ (n - 32)) end
+        local p = 2 ^ n
+        return math.floor(hi / p), math.floor(lo / p) + (hi % p) * 2 ^ (32 - n)
+    end
+
+    local SHA512_CFG = {
+        sha512 = { SHA512_IV_HI, SHA512_IV_LO, 64 },
+        sha384 = { SHA384_IV_HI, SHA384_IV_LO, 48 },
+        sha512_224 = { SHA512_224_IV_HI, SHA512_224_IV_LO, 28 },
+        sha512_256 = { SHA512_256_IV_HI, SHA512_256_IV_LO, 32 },
+    }
+
+    local function sha512_raw(algo, message)
+        local cfg = SHA512_CFG[algo]
+        local H_hi, H_lo = {}, {}
+        for i = 1, 8 do H_hi[i] = cfg[1][i]; H_lo[i] = cfg[2][i] end
+        local msg = message .. string.char(128)
+        local bitlen = #message * 8
+        local pad = (112 - (#msg % 128)) % 128
+        msg = msg .. string.rep(string.char(0), pad) .. string.rep(string.char(0), 8)
+            .. sha_pack_be32(math.floor(bitlen / 4294967296)) .. sha_pack_be32(bitlen % 4294967296)
+        for offset = 1, #msg, 128 do
+            local W_hi, W_lo = {}, {}
+            for i = 1, 16 do
+                W_hi[i] = sha_read_be32(msg, offset + (i - 1) * 8)
+                W_lo[i] = sha_read_be32(msg, offset + (i - 1) * 8 + 4)
+            end
+            for i = 17, 80 do
+                local xh, xl = W_hi[i - 15], W_lo[i - 15]
+                local r1h, r1l = sha_rrot64(xh, xl, 1)
+                local r2h, r2l = sha_rrot64(xh, xl, 8)
+                local r3h, r3l = sha_shr64(xh, xl, 7)
+                local s0h = sha_bxor(sha_bxor(r1h, r2h), r3h)
+                local s0l = sha_bxor(sha_bxor(r1l, r2l), r3l)
+                xh, xl = W_hi[i - 2], W_lo[i - 2]
+                r1h, r1l = sha_rrot64(xh, xl, 19)
+                r2h, r2l = sha_rrot64(xh, xl, 61)
+                r3h, r3l = sha_shr64(xh, xl, 6)
+                local s1h = sha_bxor(sha_bxor(r1h, r2h), r3h)
+                local s1l = sha_bxor(sha_bxor(r1l, r2l), r3l)
+                local ah, al = sha_add64(W_hi[i - 16], W_lo[i - 16], s0h, s0l)
+                ah, al = sha_add64(ah, al, W_hi[i - 7], W_lo[i - 7])
+                ah, al = sha_add64(ah, al, s1h, s1l)
+                W_hi[i], W_lo[i] = ah, al
+            end
+            local a_hi, a_lo, b_hi, b_lo = H_hi[1], H_lo[1], H_hi[2], H_lo[2]
+            local c_hi, c_lo, d_hi, d_lo = H_hi[3], H_lo[3], H_hi[4], H_lo[4]
+            local e_hi, e_lo, f_hi, f_lo = H_hi[5], H_lo[5], H_hi[6], H_lo[6]
+            local g_hi, g_lo, h_hi, h_lo = H_hi[7], H_lo[7], H_hi[8], H_lo[8]
+            for i = 1, 80 do
+                local r1h, r1l = sha_rrot64(e_hi, e_lo, 14)
+                local r2h, r2l = sha_rrot64(e_hi, e_lo, 18)
+                local r3h, r3l = sha_rrot64(e_hi, e_lo, 41)
+                local S1h = sha_bxor(sha_bxor(r1h, r2h), r3h)
+                local S1l = sha_bxor(sha_bxor(r1l, r2l), r3l)
+                local chh, chl = sha_band(e_hi, f_hi), sha_band(e_lo, f_lo)
+                local tgh, tgl = sha_band(4294967295 - e_hi, g_hi), sha_band(4294967295 - e_lo, g_lo)
+                chh, chl = sha_bxor(chh, tgh), sha_bxor(chl, tgl)
+                local t1h, t1l = sha_add64(h_hi, h_lo, S1h, S1l)
+                t1h, t1l = sha_add64(t1h, t1l, chh, chl)
+                t1h, t1l = sha_add64(t1h, t1l, SHA512_K_HI[i], SHA512_K_LO[i])
+                t1h, t1l = sha_add64(t1h, t1l, W_hi[i], W_lo[i])
+                local q1h, q1l = sha_rrot64(a_hi, a_lo, 28)
+                local q2h, q2l = sha_rrot64(a_hi, a_lo, 34)
+                local q3h, q3l = sha_rrot64(a_hi, a_lo, 39)
+                local S0h = sha_bxor(sha_bxor(q1h, q2h), q3h)
+                local S0l = sha_bxor(sha_bxor(q1l, q2l), q3l)
+                local m1h, m1l = sha_band(a_hi, b_hi), sha_band(a_lo, b_lo)
+                local m2h, m2l = sha_band(a_hi, c_hi), sha_band(a_lo, c_lo)
+                local m3h, m3l = sha_band(b_hi, c_hi), sha_band(b_lo, c_lo)
+                local majh = sha_bxor(sha_bxor(m1h, m2h), m3h)
+                local majl = sha_bxor(sha_bxor(m1l, m2l), m3l)
+                local t2h, t2l = sha_add64(S0h, S0l, majh, majl)
+                h_hi, h_lo = g_hi, g_lo
+                g_hi, g_lo = f_hi, f_lo
+                f_hi, f_lo = e_hi, e_lo
+                e_hi, e_lo = sha_add64(d_hi, d_lo, t1h, t1l)
+                d_hi, d_lo = c_hi, c_lo
+                c_hi, c_lo = b_hi, b_lo
+                b_hi, b_lo = a_hi, a_lo
+                a_hi, a_lo = sha_add64(t1h, t1l, t2h, t2l)
+            end
+            H_hi[1], H_lo[1] = sha_add64(H_hi[1], H_lo[1], a_hi, a_lo)
+            H_hi[2], H_lo[2] = sha_add64(H_hi[2], H_lo[2], b_hi, b_lo)
+            H_hi[3], H_lo[3] = sha_add64(H_hi[3], H_lo[3], c_hi, c_lo)
+            H_hi[4], H_lo[4] = sha_add64(H_hi[4], H_lo[4], d_hi, d_lo)
+            H_hi[5], H_lo[5] = sha_add64(H_hi[5], H_lo[5], e_hi, e_lo)
+            H_hi[6], H_lo[6] = sha_add64(H_hi[6], H_lo[6], f_hi, f_lo)
+            H_hi[7], H_lo[7] = sha_add64(H_hi[7], H_lo[7], g_hi, g_lo)
+            H_hi[8], H_lo[8] = sha_add64(H_hi[8], H_lo[8], h_hi, h_lo)
+        end
+        local out = {}
+        for i = 1, 8 do
+            out[i] = sha_pack_be32(H_hi[i]) .. sha_pack_be32(H_lo[i])
+        end
+        return table.concat(out):sub(1, cfg[3])
+    end
+
+    local function sha_native(algo, data)
+        if type(os_bridge_hash) ~= "function" then return nil end
+        local ok, out = pcall(os_bridge_hash, algo, data)
+        if ok and type(out) == "string" then return out end
+        return nil
+    end
+
+    local PURE_HASH = {
+        md5 = md5_raw,
+        sha1 = sha1_raw,
+        sha224 = function(d) return sha256_raw(d, true) end,
+        sha256 = function(d) return sha256_raw(d, false) end,
+        sha384 = function(d) return sha512_raw("sha384", d) end,
+        sha512 = function(d) return sha512_raw("sha512", d) end,
+        sha512_224 = function(d) return sha512_raw("sha512_224", d) end,
+        sha512_256 = function(d) return sha512_raw("sha512_256", d) end,
+    }
+
+    local function sha_digest(algo, data)
+        local native = sha_native(algo, data)
+        if native then return native end
+        return PURE_HASH[algo](data)
+    end
+
+    local HEX_DIGITS = "0123456789abcdef"
+    local function sha_bin_to_hex(s)
+        return (s:gsub(".", function(c)
+            local b = string.byte(c)
+            local hi = math.floor(b / 16) + 1
+            return HEX_DIGITS:sub(hi, hi) .. HEX_DIGITS:sub(b % 16 + 1, b % 16 + 1)
+        end))
+    end
+
+    local function sha_hex_to_bin(s)
+        return (tostring(s or ""):gsub("%x%x", function(h)
+            return string.char(tonumber(h, 16))
+        end))
+    end
+
+    local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    local function sha_bin_to_base64(s)
+        local out = {}
+        local n = #s
+        for i = 1, n, 3 do
+            local b1, b2, b3 = string.byte(s, i, i + 2)
+            b2 = b2 or 0
+            b3 = b3 or 0
+            local v = b1 * 65536 + b2 * 256 + b3
+            local c1 = math.floor(v / 262144) % 64
+            local c2 = math.floor(v / 4096) % 64
+            local c3 = math.floor(v / 64) % 64
+            local c4 = v % 64
+            local chunk = B64:sub(c1 + 1, c1 + 1) .. B64:sub(c2 + 1, c2 + 1)
+            if i + 1 <= n then chunk = chunk .. B64:sub(c3 + 1, c3 + 1) else chunk = chunk .. "=" end
+            if i + 2 <= n then chunk = chunk .. B64:sub(c4 + 1, c4 + 1) else chunk = chunk .. "=" end
+            out[#out + 1] = chunk
+        end
+        return table.concat(out)
+    end
+
+    local function sha_base64_to_bin(s)
+        s = tostring(s or ""):gsub("[^A-Za-z0-9+/=]", "")
+        local map = {}
+        for i = 1, 64 do map[B64:sub(i, i)] = i - 1 end
+        local out = {}
+        for i = 1, #s, 4 do
+            local c1, c2 = s:sub(i, i), s:sub(i + 1, i + 1)
+            local c3, c4 = s:sub(i + 2, i + 2), s:sub(i + 3, i + 3)
+            local v1, v2 = map[c1], map[c2]
+            if v1 and v2 then
+                local v3 = map[c3] or 0
+                local v4 = map[c4] or 0
+                local v = v1 * 262144 + v2 * 4096 + v3 * 64 + v4
+                out[#out + 1] = string.char(math.floor(v / 65536) % 256)
+                if c3 ~= "=" and c3 ~= "" then out[#out + 1] = string.char(math.floor(v / 256) % 256) end
+                if c4 ~= "=" and c4 ~= "" then out[#out + 1] = string.char(v % 256) end
+            end
+        end
+        return table.concat(out)
+    end
+
+    local function sha_public(algo)
+        return function(message)
+            if message == nil then
+                local parts = {}
+                local done = false
+                local function partial(chunk)
+                    if chunk == nil then
+                        done = true
+                        return sha_bin_to_hex(sha_digest(algo, table.concat(parts)))
+                    end
+                    if done then error("Adding more chunks is not allowed after receiving the result", 2) end
+                    parts[#parts + 1] = tostring(chunk)
+                    return partial
+                end
+                return partial
+            end
+            return sha_bin_to_hex(sha_digest(algo, tostring(message)))
+        end
+    end
+
+    local SHA_BLOCK = {}
+    local SHA_ALGO = {}
+    local SHA_LIST = {
+        { "md5", 64 }, { "sha1", 64 }, { "sha224", 64 }, { "sha256", 64 },
+        { "sha384", 128 }, { "sha512", 128 }, { "sha512_224", 128 }, { "sha512_256", 128 },
+    }
+    for _, info in ipairs(SHA_LIST) do
+        local name, block = info[1], info[2]
+        local fn = sha_public(name)
+        sha2[name] = fn
+        SHA_ALGO[fn] = name
+        SHA_BLOCK[name] = block
+    end
+
+    function sha2.hmac(hash_func, key, message)
+        local algo = SHA_ALGO[hash_func]
+        if not algo then error("Unknown hash function", 2) end
+        local block = SHA_BLOCK[algo]
+        local raw_key = tostring(key or "")
+        if #raw_key > block then raw_key = sha_digest(algo, raw_key) end
+        local diff = block - #raw_key
+        if diff > 0 then raw_key = raw_key .. string.rep(string.char(0), diff) end
+        local ipad, opad = {}, {}
+        for i = 1, block do
+            local b = string.byte(raw_key, i)
+            ipad[i] = string.char(sha_bxor(b, 0x36))
+            opad[i] = string.char(sha_bxor(b, 0x5c))
+        end
+        local ipad_s, opad_s = table.concat(ipad), table.concat(opad)
+        local parts, done = {}, false
+        local function finish()
+            if done then return nil end
+            done = true
+            local inner = sha_digest(algo, ipad_s .. table.concat(parts))
+            local outer = sha_digest(algo, opad_s .. inner)
+            return sha_bin_to_hex(outer)
+        end
+        if message ~= nil then
+            parts[1] = tostring(message)
+            return finish()
+        end
+        local function partial(chunk)
+            if chunk == nil then return finish() end
+            if done then error("Adding more chunks is not allowed after receiving the result", 2) end
+            parts[#parts + 1] = tostring(chunk)
+            return partial
+        end
+        return partial
+    end
+
+    sha2.hex_to_bin = sha_hex_to_bin
+    sha2.bin_to_hex = sha_bin_to_hex
+    sha2.base64_to_bin = sha_base64_to_bin
+    sha2.bin_to_base64 = sha_bin_to_base64
+    sha2.hex2bin = sha_hex_to_bin
+    sha2.bin2hex = sha_bin_to_hex
+    sha2.base642bin = sha_base64_to_bin
+    sha2.bin2base64 = sha_bin_to_base64
+    register("ffi/sha2", sha2)
+end
+
 -- Geometry, events, fonts.
 local Geom = {}
 Geom.__index = Geom
@@ -943,6 +1589,64 @@ function Geom:join(other)
     return Geom:new{ x = math.min(x1, x2), y = math.min(y1, y2), w = math.max((self.w or 0) + x1, x2 + (other.w or 0)) - math.min(x1, x2), h = math.max((self.h or 0) + y1, y2 + (other.h or 0)) - math.min(y1, y2) }
 end
 register("ui/geometry", Geom)
+
+-- The screen object, reached as Device.screen or require("device").screen.
+local Screen = {
+    dpi = SCREEN_DPI,
+    dpi_override = nil,
+    cur_rotation_mode = 0,
+}
+function Screen:getWidth()
+    if self.cur_rotation_mode == 1 or self.cur_rotation_mode == 3 then return SCREEN_HEIGHT end
+    return SCREEN_WIDTH
+end
+function Screen:getHeight()
+    if self.cur_rotation_mode == 1 or self.cur_rotation_mode == 3 then return SCREEN_WIDTH end
+    return SCREEN_HEIGHT
+end
+function Screen:getRawSize()
+    return { w = self:getWidth(), h = self:getHeight() }
+end
+function Screen:getSize()
+    return Geom:new{ x = 0, y = 0, w = self:getWidth(), h = self:getHeight() }
+end
+function Screen:getDPI() return self.dpi or SCREEN_DPI end
+function Screen:setDPI(dpi)
+    if dpi == nil then
+        self.dpi = SCREEN_DPI
+        self.dpi_override = nil
+    else
+        self.dpi = tonumber(dpi) or SCREEN_DPI
+        self.dpi_override = true
+    end
+end
+function Screen:clearDPI() self:setDPI(nil) end
+function Screen:scaleByDPI(dp) return math.ceil(dp * self:getDPI() / 160) end
+function Screen:scaleBySize(px)
+    local size_scale = math.min(self:getWidth(), self:getHeight()) / 600
+    local dpi_scale = size_scale
+    if self.dpi_override then dpi_scale = self:getDPI() / 160 end
+    return math.ceil(px * (size_scale + dpi_scale) / 2)
+end
+function Screen:getRotationMode() return self.cur_rotation_mode or 0 end
+function Screen:setRotationMode(mode) self.cur_rotation_mode = tonumber(mode) or 0 end
+function Screen:getScreenMode()
+    if self:getWidth() > self:getHeight() then return "landscape" end
+    return "portrait"
+end
+function Screen:getHWNightmode() return false end
+function Screen:setHWNightmode() end
+function Screen:toggleNightMode() end
+function Screen:isColorScreen() return true end
+function Screen:isColorEnabled() return true end
+function Screen:isBGRFrameBuffer() return false end
+function Screen:refreshFull() end
+function Screen:refresh() end
+function Screen:setDithering() end
+function Screen:setupDithering() end
+function Screen:setWindowTitle() end
+function Screen:getWindowTitle() return "" end
+Device.screen = Screen
 
 local Event = {}
 Event.__index = Event
@@ -1023,6 +1727,208 @@ register("ui/widget/keyvaluepage", KeyValuePage)
 for _, name in ipairs({ "ui/widget/button", "ui/widget/iconbutton", "ui/widget/togglebutton", "ui/widget/container/buttoncontainer", "ui/widget/container/rightcontainer", "ui/widget/container/topcontainer", "ui/widget/container/bottomcontainer", "ui/widget/container/leftcontainer", "ui/widget/container/underlinecontainer", "ui/widget/horizontalseparator", "ui/widget/line", "ui/widget/icon", "ui/widget/imagewidget", "ui/widget/titlebar", "ui/widget/multiinputdialog", "ui/widget/toggleswitch", "ui/widget/spinwidget", "ui/widget/buttontable", "ui/widget/focusmanager", "ui/widget/horizontalspan", "ui/widget/verticalspan", "ui/widget/textwidget", "ui/widget/linewidget", "ui/widget/iconwidget", "ui/widget/checkbutton", "ui/widget/radiobutton" }) do
     register(name, Widget:extend{})
 end
+
+-- ui/widget/pathchooser: a dialog that lets the user pick a folder or file.
+local PathChooser = Widget:extend{
+    _os_kind = "pathchooser",
+    title = true,
+    no_title = false,
+    select_directory = true,
+    select_file = true,
+    show_files = true,
+    show_hidden = false,
+    detailed_file_info = true,
+}
+
+local function path_parent(path)
+    if type(path) ~= "string" or path == "" or path == "/" then return nil end
+    local parent = path:match("^(.*)/[^/]+$")
+    if parent == nil or parent == "" then return "/" end
+    return parent
+end
+
+function PathChooser:init()
+    if self.title == true or self.title == nil then
+        if self.select_directory and not self.select_file then
+            self.title = "Choose a folder"
+        elseif not self.select_directory and self.select_file then
+            self.title = "Choose a file"
+        else
+            self.title = "Choose a folder or file"
+        end
+    end
+    if type(self.path) ~= "string" or self.path == "" then
+        local home = G_reader_settings and G_reader_settings:readSetting("home_dir")
+        if type(home) ~= "string" then home = Device.home_dir end
+        self.path = home or DATA_DIR
+    end
+    self.path = ffiUtil.realpath(self.path) or self.path
+end
+
+function PathChooser:changeToPath(path)
+    if type(path) ~= "string" or path == "" then return false end
+    path = ffiUtil.realpath(path) or path
+    local attr = os_bridge_stat(path)
+    if attr and attr.mode == "directory" then
+        self.path = path
+        return true
+    end
+    return false
+end
+
+function PathChooser:goHome()
+    local home = G_reader_settings and G_reader_settings:readSetting("home_dir")
+    if type(home) ~= "string" then home = Device.home_dir end
+    return self:changeToPath(home or DATA_DIR)
+end
+
+function PathChooser:genItemTableFromPath(path)
+    path = ffiUtil.realpath(path) or path
+    local items = {}
+    local parent = path_parent(path)
+    if parent then
+        items[#items + 1] = { text = "..", path = parent, is_go_up = true, attr = os_bridge_stat(parent) }
+    end
+    local names = os_bridge_dir(path)
+    if not names then return items, false end
+    local dirs, files = {}, {}
+    for _, name in ipairs(names) do
+        if self.show_hidden or name:sub(1, 1) ~= "." then
+            local full = (path == "/" and "" or path) .. "/" .. name
+            local attr = os_bridge_stat(full)
+            if attr and attr.mode == "directory" then
+                dirs[#dirs + 1] = { text = name, path = full, attr = attr }
+            elseif attr and attr.mode == "file" then
+                files[#files + 1] = { text = name, path = full, attr = attr }
+            end
+        end
+    end
+    local function by_name(a, b) return a.text:lower() < b.text:lower() end
+    table.sort(dirs, by_name)
+    table.sort(files, by_name)
+    for _, item in ipairs(dirs) do items[#items + 1] = item end
+    if self.show_files ~= false or self.select_file then
+        for _, item in ipairs(files) do items[#items + 1] = item end
+    end
+    return items, true
+end
+
+function PathChooser:onClose()
+    if not self._os_closed then
+        self._os_closed = true
+        if type(self.close_callback) == "function" then pcall(self.close_callback) end
+    end
+    return true
+end
+
+function PathChooser:close()
+    return self:onClose()
+end
+
+function PathChooser:refreshPath()
+    return true
+end
+
+function PathChooser:onHome()
+    self:onClose()
+    return true
+end
+
+function PathChooser:confirmPath(path)
+    path = ffiUtil.realpath(path) or path
+    self:onClose()
+    if type(self.onConfirm) == "function" then self.onConfirm(path) end
+    return true
+end
+
+function PathChooser:onMenuSelect(item)
+    if type(item) ~= "table" or type(item.path) ~= "string" then return true end
+    local attr = os_bridge_stat(item.path)
+    if attr and attr.mode == "directory" then self:changeToPath(item.path) end
+    return true
+end
+
+function PathChooser:onMenuHold(item)
+    if type(item) ~= "table" or type(item.path) ~= "string" then return true end
+    local attr = os_bridge_stat(item.path)
+    if not attr then return true end
+    if attr.mode == "file" and not self.select_file then return true end
+    if attr.mode == "directory" and not self.select_directory then return true end
+    return self:confirmPath(item.path)
+end
+
+local function run_path_chooser(widget)
+    local title = type(widget.title) == "string" and widget.title or "Choose"
+    local path = widget.path
+    local attr = type(path) == "string" and os_bridge_stat(path) or nil
+    if not (attr and attr.mode == "directory") then
+        local home = G_reader_settings and G_reader_settings:readSetting("home_dir")
+        if type(home) ~= "string" or not os_bridge_stat(home) then home = Device.home_dir end
+        if type(home) ~= "string" or not os_bridge_stat(home) then home = DATA_DIR end
+        widget.path = ffiUtil.realpath(home) or home
+    end
+    while true do
+        local items, readable = widget:genItemTableFromPath(widget.path)
+        local labels, actions = {}, {}
+        for _, item in ipairs(items) do
+            local mode = item.attr and item.attr.mode
+            local show = true
+            if item.is_go_up then
+                show = true
+            elseif mode == "directory" then
+                show = true
+            elseif mode == "file" then
+                if not widget.select_file or widget.show_files == false then
+                    show = false
+                elseif type(widget.file_filter) == "function" then
+                    local ok_filter, keep = pcall(widget.file_filter, item.text)
+                    show = ok_filter and keep and true or false
+                end
+            else
+                show = false
+            end
+            if show then
+                local prefix
+                if item.is_go_up then
+                    prefix = "Up: "
+                elseif mode == "directory" then
+                    prefix = "Folder: "
+                else
+                    prefix = "File: "
+                end
+                labels[#labels + 1] = prefix .. item.text
+                actions[#actions + 1] = { action = "item", item = item }
+            end
+        end
+        if widget.select_directory then
+            labels[#labels + 1] = "Choose this folder"
+            actions[#actions + 1] = { action = "choose" }
+        end
+        labels[#labels + 1] = "Cancel"
+        actions[#actions + 1] = { action = "cancel" }
+        local message = "Folder: " .. tostring(widget.path)
+        if not readable then message = message .. " (cannot be read)" end
+        local choice = os_bridge_buttons(title, message, labels)
+        local selected = choice and actions[choice] or nil
+        if not selected or selected.action == "cancel" then
+            widget:onClose()
+            return
+        elseif selected.action == "choose" then
+            widget:confirmPath(widget.path)
+            return
+        elseif selected.action == "item" then
+            local item = selected.item
+            if item.is_go_up or (item.attr and item.attr.mode == "directory") then
+                widget:changeToPath(item.path)
+            else
+                widget:confirmPath(item.path)
+                return
+            end
+        end
+    end
+end
+
+register("ui/widget/pathchooser", PathChooser)
 
 -- dispatcher
 local Dispatcher = { _actions = {} }
@@ -1155,6 +2061,8 @@ function UIManager:show(widget)
                 end
             end
         end
+    elseif kind == "pathchooser" then
+        run_path_chooser(widget)
     elseif kind == "menu" then
         local labels, callbacks = {}, {}
         for _, item in ipairs(ordered_items(widget.item_table)) do

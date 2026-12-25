@@ -2,12 +2,13 @@
 #import "Lua/lua.h"
 #import "Lua/lauxlib.h"
 #import "Lua/lualib.h"
+#import <CommonCrypto/CommonDigest.h>
 #import <TargetConditionals.h>
 #if TARGET_OS_IPHONE
 #import <UIKit/UIKit.h>
 #endif
 
-static NSString *const kLuaEngineUserAgent = @"OpenShelf/1.9 (public-domain ebook downloader for iOS)";
+static NSString *const kLuaEngineUserAgent = @"OpenShelf/1.10 (public-domain ebook downloader for iOS)";
 
 @interface LuaEngine ()
 @property (nonatomic, copy, readwrite) NSString *pluginName;
@@ -92,6 +93,8 @@ static int OSBridgePaths(lua_State *L) {
     lua_setfield(L, -2, "data_dir");
     lua_pushstring(L, OSPluginBooksDirectory().UTF8String);
     lua_setfield(L, -2, "books_dir");
+    lua_pushstring(L, OSPluginDocumentsDirectory().UTF8String);
+    lua_setfield(L, -2, "home_dir");
     return 1;
 }
 
@@ -148,6 +151,68 @@ static int OSBridgeOnline(lua_State *L) {
     lua_pushboolean(L, 1);
     return 1;
 }
+
+static int OSBridgeScreenSize(lua_State *L) {
+    double width = 600.0, height = 800.0, dpi = 167.0;
+#if TARGET_OS_IPHONE
+    UIScreen *screen = [UIScreen mainScreen];
+    CGRect bounds = screen.bounds;
+    CGFloat scale = screen.nativeScale > 0 ? screen.nativeScale : screen.scale;
+    if (bounds.size.width > 0 && bounds.size.height > 0 && scale > 0) {
+        width = bounds.size.width * scale;
+        height = bounds.size.height * scale;
+        if ([[UIDevice currentDevice] userInterfaceIdiom] == UIUserInterfaceIdiomPad) {
+            dpi = 264.0;
+        } else if (scale >= 2.5) {
+            dpi = 460.0;
+        } else if (scale >= 1.5) {
+            dpi = 326.0;
+        } else {
+            dpi = 163.0;
+        }
+    }
+#endif
+    lua_pushnumber(L, width);
+    lua_pushnumber(L, height);
+    lua_pushnumber(L, dpi);
+    return 3;
+}
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+static int OSBridgeHash(lua_State *L) {
+    NSString *algo = OSLuaString(L, 1, @"");
+    size_t length = 0;
+    const char *data = luaL_optlstring(L, 2, "", &length);
+    unsigned char digest[CC_SHA512_DIGEST_LENGTH];
+    size_t digestLength = 0;
+    if ([algo isEqualToString:@"md5"]) {
+        CC_MD5(data, (CC_LONG)length, digest);
+        digestLength = CC_MD5_DIGEST_LENGTH;
+    } else if ([algo isEqualToString:@"sha1"]) {
+        CC_SHA1(data, (CC_LONG)length, digest);
+        digestLength = CC_SHA1_DIGEST_LENGTH;
+    } else if ([algo isEqualToString:@"sha224"]) {
+        CC_SHA224(data, (CC_LONG)length, digest);
+        digestLength = CC_SHA224_DIGEST_LENGTH;
+    } else if ([algo isEqualToString:@"sha256"]) {
+        CC_SHA256(data, (CC_LONG)length, digest);
+        digestLength = CC_SHA256_DIGEST_LENGTH;
+    } else if ([algo isEqualToString:@"sha384"]) {
+        CC_SHA384(data, (CC_LONG)length, digest);
+        digestLength = CC_SHA384_DIGEST_LENGTH;
+    } else if ([algo isEqualToString:@"sha512"]) {
+        CC_SHA512(data, (CC_LONG)length, digest);
+        digestLength = CC_SHA512_DIGEST_LENGTH;
+    } else {
+        lua_pushnil(L);
+        lua_pushstring(L, "Unknown hash name.");
+        return 2;
+    }
+    lua_pushlstring(L, (const char *)digest, digestLength);
+    return 1;
+}
+#pragma clang diagnostic pop
 
 static int OSBridgeSleep(lua_State *L) {
     double seconds = luaL_optnumber(L, 1, 0);
@@ -596,6 +661,8 @@ static id OSLuaObject(lua_State *L, int index) {
     OSRegisterBridge(L, "os_bridge_paths", OSBridgePaths, self);
     OSRegisterBridge(L, "os_bridge_stat", OSBridgeStat, self);
     OSRegisterBridge(L, "os_bridge_dir", OSBridgeDir, self);
+    OSRegisterBridge(L, "os_bridge_screen_size", OSBridgeScreenSize, self);
+    OSRegisterBridge(L, "os_bridge_hash", OSBridgeHash, self);
     OSRegisterBridge(L, "os_bridge_mkdir", OSBridgeMkdir, self);
     OSRegisterBridge(L, "os_bridge_online", OSBridgeOnline, self);
     OSRegisterBridge(L, "os_bridge_sleep", OSBridgeSleep, self);

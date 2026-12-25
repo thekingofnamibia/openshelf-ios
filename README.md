@@ -28,8 +28,8 @@ No account, no ads, no tracking.
 - **KOReader plugins.** Add plugins made for KOReader from a GitHub link in
   Settings. A plugin can add its own menu with actions. Open Shelf has a small
   Lua engine and a part of the KOReader plugin API: menus, messages, confirm
-  boxes, input boxes, button dialogs, HTTP downloads, JSON, URL parsing, file
-  access and settings.
+  boxes, input boxes, button dialogs, a path chooser, HTTP downloads, JSON, URL
+  parsing, hashes, screen size, file access and settings.
 - **iPhone and iPad.** Full screen. Portrait on iPhone, portrait and landscape
   on iPad.
 - **Works offline.** After a book is downloaded, you can read it without a
@@ -57,8 +57,10 @@ in `.koplugin` with `_meta.lua` and `main.lua`.
 3. The plugin opens. Its menu items are shown as a list. Tap one to run it.
 
 What works: menu items and submenus, info messages, confirm boxes, input boxes,
-button dialogs, text dialogs, key-value pages, HTTP downloads, JSON, URL
-parsing (`socket.url`), file access, and settings saved with `LuaSettings`. A plugin must use only the KOReader API parts above. A plugin that
+button dialogs, text dialogs, key-value pages, a folder and file chooser
+(`ui/widget/pathchooser`), HTTP downloads, JSON, URL parsing (`socket.url`),
+hashes (`ffi/sha2`: MD5, SHA-1, SHA-2 and HMAC), screen size
+(`Device.screen`), file access, and settings saved with `LuaSettings`. A plugin must use only the KOReader API parts above. A plugin that
 draws its own full-screen screen (a widget with a custom layout) will not show
 that screen. Its menu items can still run.
 
@@ -83,7 +85,7 @@ On iOS 8 the reader uses the older web view. On iOS 9 and later it uses WKWebVie
 
 ## Version
 
-Current version: 1.9
+Current version: 1.10
 
 ---
 
