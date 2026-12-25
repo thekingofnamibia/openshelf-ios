@@ -379,6 +379,48 @@ static NSString *EPUBChapterTitle(NSString *path, NSInteger number, NSString *bo
     return title.length ? title : fallback;
 }
 
+// Gives the chapter a phone-sized layout viewport so the text uses the full
+// screen width. The meta tag is added as raw bytes, so the file encoding stays
+// the same.
+static void EPUBEnsureViewportMeta(NSString *path) {
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (!data.length || data.length > 4 * 1024 * 1024) return;
+    const uint8_t *bytes = data.bytes;
+    if (data.length >= 2 && ((bytes[0] == 0xFF && bytes[1] == 0xFE) || (bytes[0] == 0xFE && bytes[1] == 0xFF))) return;
+    NSData *viewportNeedle = [@"name=\"viewport\"" dataUsingEncoding:NSASCIIStringEncoding];
+    if ([data rangeOfData:viewportNeedle options:0 range:NSMakeRange(0, data.length)].location != NSNotFound) return;
+
+    NSUInteger limit = MIN(data.length, (NSUInteger)8192);
+    NSString *prefix = [[NSString alloc] initWithData:[data subdataWithRange:NSMakeRange(0, limit)]
+                                             encoding:NSISOLatin1StringEncoding];
+    if (!prefix.length) return;
+    NSRange search = NSMakeRange(0, prefix.length);
+    NSRange head = NSMakeRange(NSNotFound, 0);
+    while (search.length > 0) {
+        NSRange found = [prefix rangeOfString:@"<head" options:NSCaseInsensitiveSearch range:search];
+        if (found.location == NSNotFound || found.location + 5 >= prefix.length) break;
+        unichar next = [prefix characterAtIndex:found.location + 5];
+        if (next == '>' || next == ' ' || next == '\t' || next == '\n' || next == '\r' || next == '/') {
+            head = found;
+            break;
+        }
+        NSUInteger start = found.location + 5;
+        search = NSMakeRange(start, prefix.length - start);
+    }
+    if (head.location == NSNotFound) return;
+    NSRange close = [prefix rangeOfString:@">" options:0
+                                     range:NSMakeRange(head.location, prefix.length - head.location)];
+    if (close.location == NSNotFound) return;
+    NSUInteger insertAt = NSMaxRange(close);
+
+    NSData *meta = [@"<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no\"/>"
+                    dataUsingEncoding:NSASCIIStringEncoding];
+    if (!meta.length) return;
+    NSMutableData *output = [NSMutableData dataWithData:data];
+    [output replaceBytesInRange:NSMakeRange(insertAt, 0) withBytes:meta.bytes length:meta.length];
+    [output writeToFile:path options:NSDataWritingAtomic error:nil];
+}
+
 #pragma mark - Open
 
 @implementation EPUBReader
@@ -442,6 +484,7 @@ static NSString *EPUBChapterTitle(NSString *path, NSInteger number, NSString *bo
         chapter.index = (NSInteger)chapters.count;
         chapter.filePath = fullPath;
         chapter.title = EPUBChapterTitle(fullPath, chapter.index + 1, book.title);
+        EPUBEnsureViewportMeta(fullPath);
         [chapters addObject:chapter];
     }
     if (!chapters.count) {

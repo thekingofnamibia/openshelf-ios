@@ -63,9 +63,12 @@
 // page. Returns the page count.
 static NSString *OSReaderLayoutScript(void) {
     return @"(function () {\n"
-        "  window.OSReaderLayout = function (theme) {\n"
-        "    var W = Math.max(1, Math.round(window.innerWidth));\n"
-        "    var H = Math.max(1, Math.round(window.innerHeight));\n"
+        "  window.OSReaderLayout = function (theme, zoom) {\n"
+        "    var vw = Math.max(1, Math.round(window.innerWidth));\n"
+        "    var vh = Math.max(1, Math.round(window.innerHeight));\n"
+        "    var z = (zoom && zoom > 0) ? zoom : 1;\n"
+        "    var W = vw / z;\n"
+        "    var H = vh / z;\n"
         "    var pad = Math.round(Math.max(18, Math.min(W * 0.06, 56)));\n"
         "    var colW = Math.max(60, W - 2 * pad);\n"
         "    var gap = 2 * pad;\n"
@@ -88,7 +91,7 @@ static NSString *OSReaderLayoutScript(void) {
         "    style.textContent =\n"
         "      'html { margin: 0 !important; padding: 0 !important; background: ' + pair[0] + ' !important; }' +\n"
         "      'body { margin: 0 !important; padding: ' + pad + 'px !important; box-sizing: border-box !important;' +\n"
-        "      ' width: ' + W + 'px !important; height: ' + H + 'px !important;' +\n"
+        "      ' width: ' + W + 'px !important; height: ' + H + 'px !important; zoom: ' + z + ' !important;' +\n"
         "      ' -webkit-column-width: ' + colW + 'px !important; column-width: ' + colW + 'px !important;' +\n"
         "      ' -webkit-column-gap: ' + gap + 'px !important; column-gap: ' + gap + 'px !important;' +\n"
         "      ' -webkit-column-fill: auto !important; column-fill: auto !important;' +\n"
@@ -97,10 +100,28 @@ static NSString *OSReaderLayoutScript(void) {
         "      'table, pre { max-width: 100% !important; }' +\n"
         "      'a { color: ' + link + ' !important; }';\n"
         "    root.style.width = 'auto';\n"
-        "    var needed = root.scrollWidth;\n"
-        "    var pages = (needed <= W + 1) ? 1 : Math.ceil((needed + pad - 0.5) / W);\n"
+        "    root.style.height = 'auto';\n"
+        "    var reflow = root.scrollWidth;\n"
+        "    var pages = 1;\n"
+        "    var last = null;\n"
+        "    var kids = body.children;\n"
+        "    for (var i = kids.length - 1; i >= 0; i--) {\n"
+        "      var el = kids[i];\n"
+        "      if (!el || el.id === 'os-reader-style') continue;\n"
+        "      var text = (el.textContent || '').replace(/\\s+/g, '');\n"
+        "      var media = el.querySelector ? el.querySelector('img, svg, image, hr, table, pre') : null;\n"
+        "      var tag = el.tagName || '';\n"
+        "      if (text.length > 0 || media || tag === 'IMG' || tag === 'HR' || tag === 'SVG') { last = el; break; }\n"
+        "    }\n"
+        "    if (last) {\n"
+        "      var rect = last.getBoundingClientRect();\n"
+        "      if (rect.width > 0 || rect.height > 0) {\n"
+        "        var right = rect.right + (window.pageXOffset || 0);\n"
+        "        pages = Math.max(1, Math.ceil((right + pad * z - 1) / vw));\n"
+        "      }\n"
+        "    }\n"
         "    if (pages < 1) pages = 1;\n"
-        "    root.style.width = (pages * W) + 'px';\n"
+        "    root.style.width = (pages * vw) + 'px';\n"
         "    window.OSReaderPages = pages;\n"
         "    return pages;\n"
         "  };\n"
@@ -170,9 +191,6 @@ static NSString *OSReaderLayoutScript(void) {
     self.webView.backgroundColor = OSReaderPageColor(self.theme);
     self.webView.opaque = YES;
     self.webView.hidden = YES;
-    if ([self.webView respondsToSelector:@selector(setPageZoom:)]) {
-        self.webView.pageZoom = self.zoom;
-    }
     [self.view addSubview:self.webView];
 
     self.toolbar = [[UIToolbar alloc] initWithFrame:CGRectZero];
@@ -412,7 +430,8 @@ static NSString *OSReaderLayoutScript(void) {
             if (completion) completion();
             return;
         }
-        NSString *call = [NSString stringWithFormat:@"window.OSReaderLayout ? OSReaderLayout('%@') : 0", theme];
+        NSString *call = [NSString stringWithFormat:@"window.OSReaderLayout ? OSReaderLayout('%@', %.2f) : 0",
+                          theme, strongSelf.zoom];
         [strongSelf.webView evaluateJavaScript:call completionHandler:^(id result, NSError *error) {
             ReaderViewController *again = weakSelf;
             if (!again) {
@@ -425,9 +444,17 @@ static NSString *OSReaderLayoutScript(void) {
             NSInteger page = MAX(0, MIN(wantedPage, pages - 1));
             again.currentPage = page;
             UIScrollView *scrollView = again.webView.scrollView;
-            CGFloat width = scrollView.bounds.size.width;
-            [scrollView setContentOffset:CGPointMake(page * width, 0.0) animated:NO];
+            [scrollView setContentOffset:CGPointMake(page * scrollView.bounds.size.width, 0.0) animated:NO];
             [again updateShadows];
+            // WebKit may update the content size a moment after the layout.
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                ReaderViewController *late = weakSelf;
+                if (!late || late.pageCount < 1) return;
+                UIScrollView *lateScroll = late.webView.scrollView;
+                NSInteger safePage = MAX(0, MIN(page, late.pageCount - 1));
+                [lateScroll setContentOffset:CGPointMake(safePage * lateScroll.bounds.size.width, 0.0) animated:NO];
+                [late updateShadows];
+            });
             if (completion) completion();
         }];
     }];
@@ -564,19 +591,13 @@ static NSString *OSReaderLayoutScript(void) {
 - (void)setZoom:(CGFloat)zoom {
     OSSetReaderZoomValue(zoom);
     self.zoom = OSReaderZoomValue();
-    if ([self.webView respondsToSelector:@selector(setPageZoom:)]) {
-        self.webView.pageZoom = self.zoom;
-    }
     NSInteger keep = self.currentPage;
+    if (!self.book || self.pageCount <= 0) return;
+    self.busy = YES;
     __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        ReaderViewController *strongSelf = weakSelf;
-        if (!strongSelf || !strongSelf.book || strongSelf.pageCount <= 0) return;
-        strongSelf.busy = YES;
-        [strongSelf applyReaderLayoutToPage:keep completion:^{
-            strongSelf.busy = NO;
-        }];
-    });
+    [self applyReaderLayoutToPage:keep completion:^{
+        weakSelf.busy = NO;
+    }];
 }
 
 #pragma mark - WKNavigationDelegate
