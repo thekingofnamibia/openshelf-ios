@@ -208,7 +208,6 @@
     NSURL *fileURL = [NSURL fileURLWithPath:chapter.filePath];
     NSURL *rootURL = [NSURL fileURLWithPath:self.book.directory];
     [self.webView loadFileURL:fileURL allowingReadAccessToURL:rootURL];
-    self.webView.pageZoom = self.zoom;
     [self updateChrome];
     [self savePosition];
 }
@@ -298,7 +297,13 @@
     CGFloat clamped = MIN(2.0, MAX(0.7, zoom));
     self.zoom = (CGFloat)round(clamped * 10.0) / 10.0;
     [[NSUserDefaults standardUserDefaults] setDouble:self.zoom forKey:@"ReaderTextZoom"];
-    self.webView.pageZoom = self.zoom;
+    [self applyZoom];
+}
+
+- (void)applyZoom {
+    if (!self.book || self.webView.hidden) return;
+    NSString *script = [NSString stringWithFormat:@"if (document.body) { document.body.style.zoom = '%.2f'; }", self.zoom];
+    [self.webView evaluateJavaScript:script completionHandler:nil];
 }
 
 #pragma mark - WKNavigationDelegate
@@ -328,7 +333,7 @@
 }
 
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
-    webView.pageZoom = self.zoom;
+    [self applyZoom];
 }
 
 - (void)webView:(WKWebView *)webView didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
