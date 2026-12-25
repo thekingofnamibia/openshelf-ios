@@ -20,6 +20,8 @@ ICONS = {
     "Icon-60.png": 60,
     "Icon-60@2x.png": 120,
     "Icon-60@3x.png": 180,
+    "Icon-76.png": 76,
+    "Icon-76@2x.png": 152,
 }
 
 # name: (pixel width, pixel height) - file name is the UILaunchImageName + scale suffix.
@@ -30,6 +32,11 @@ LAUNCH = {
     "Launch-414x736@3x.png": (1242, 2208),
     "Launch-375x812@3x.png": (1125, 2436),
     "Launch-414x896@3x.png": (1242, 2688),
+    # iPad (iPad Air 9.7", iPad Pro 12.9"), portrait and landscape, 2x.
+    "Launch-768x1024@2x.png": (1536, 2048),
+    "Launch-1024x768@2x.png": (2048, 1536),
+    "Launch-1024x1366@2x.png": (2048, 2732),
+    "Launch-1366x1024@2x.png": (2732, 2048),
 }
 
 NAVY = (28, 56, 84, 255)

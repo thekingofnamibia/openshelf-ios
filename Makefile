@@ -33,11 +33,17 @@ OpenShelf_RESOURCE_FILES = \
 	OpenShelf/Resources/Icon-60.png \
 	OpenShelf/Resources/Icon-60@2x.png \
 	OpenShelf/Resources/Icon-60@3x.png \
+	OpenShelf/Resources/Icon-76.png \
+	OpenShelf/Resources/Icon-76@2x.png \
 	OpenShelf/Resources/Launch-320x480.png \
 	OpenShelf/Resources/Launch-320x568@2x.png \
 	OpenShelf/Resources/Launch-375x667@2x.png \
 	OpenShelf/Resources/Launch-414x736@3x.png \
 	OpenShelf/Resources/Launch-375x812@3x.png \
-	OpenShelf/Resources/Launch-414x896@3x.png
+	OpenShelf/Resources/Launch-414x896@3x.png \
+	OpenShelf/Resources/Launch-768x1024@2x.png \
+	OpenShelf/Resources/Launch-1024x768@2x.png \
+	OpenShelf/Resources/Launch-1024x1366@2x.png \
+	OpenShelf/Resources/Launch-1366x1024@2x.png
 
 include $(THEOS_MAKE_PATH)/application.mk

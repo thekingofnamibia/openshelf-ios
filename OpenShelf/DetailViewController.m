@@ -36,6 +36,7 @@
     self.title = @"Book";
     self.edgesForExtendedLayout = UIRectEdgeNone;
     self.view.backgroundColor = [UIColor whiteColor];
+    BOOL isPad = (UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdiomPad);
 
     self.scrollView = [[UIScrollView alloc] initWithFrame:CGRectZero];
     self.scrollView.alwaysBounceVertical = YES;
@@ -50,21 +51,21 @@
     [self.scrollView addSubview:self.coverView];
 
     self.titleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    self.titleLabel.font = [UIFont boldSystemFontOfSize:20.0];
+    self.titleLabel.font = [UIFont boldSystemFontOfSize:(isPad ? 26.0 : 20.0)];
     self.titleLabel.numberOfLines = 0;
     self.titleLabel.textColor = [UIColor colorWithWhite:0.08 alpha:1.0];
     self.titleLabel.text = self.book.title;
     [self.scrollView addSubview:self.titleLabel];
 
     self.authorLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    self.authorLabel.font = [UIFont systemFontOfSize:15.0];
+    self.authorLabel.font = [UIFont systemFontOfSize:(isPad ? 17.0 : 15.0)];
     self.authorLabel.numberOfLines = 0;
     self.authorLabel.textColor = [UIColor colorWithWhite:0.3 alpha:1.0];
     self.authorLabel.text = self.book.authors;
     [self.scrollView addSubview:self.authorLabel];
 
     self.metaLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    self.metaLabel.font = [UIFont systemFontOfSize:12.0];
+    self.metaLabel.font = [UIFont systemFontOfSize:(isPad ? 13.0 : 12.0)];
     self.metaLabel.numberOfLines = 1;
     self.metaLabel.textColor = OSSecondaryTextColor();
     NSMutableArray *meta = [NSMutableArray array];
@@ -77,7 +78,7 @@
     [self.scrollView addSubview:self.metaLabel];
 
     self.subjectsLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    self.subjectsLabel.font = [UIFont systemFontOfSize:13.0];
+    self.subjectsLabel.font = [UIFont systemFontOfSize:(isPad ? 15.0 : 13.0)];
     self.subjectsLabel.numberOfLines = 0;
     self.subjectsLabel.textColor = [UIColor colorWithWhite:0.35 alpha:1.0];
     self.subjectsLabel.text = self.book.subjects.length ?
@@ -85,11 +86,11 @@
     [self.scrollView addSubview:self.subjectsLabel];
 
     self.mainButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.mainButton.titleLabel.font = [UIFont boldSystemFontOfSize:17.0];
+    self.mainButton.titleLabel.font = [UIFont boldSystemFontOfSize:(isPad ? 18.0 : 17.0)];
     [self.mainButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [self.mainButton setTitleColor:[UIColor colorWithWhite:1.0 alpha:0.8] forState:UIControlStateDisabled];
     self.mainButton.backgroundColor = OSAccentColor();
-    self.mainButton.layer.cornerRadius = 9.0;
+    self.mainButton.layer.cornerRadius = (isPad ? 10.0 : 9.0);
     [self.mainButton addTarget:self action:@selector(mainButtonTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.scrollView addSubview:self.mainButton];
 
@@ -98,13 +99,13 @@
     [self.scrollView addSubview:self.spinner];
 
     self.statusLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    self.statusLabel.font = [UIFont systemFontOfSize:13.0];
+    self.statusLabel.font = [UIFont systemFontOfSize:(isPad ? 15.0 : 13.0)];
     self.statusLabel.numberOfLines = 0;
     self.statusLabel.textColor = OSSecondaryTextColor();
     [self.scrollView addSubview:self.statusLabel];
 
     self.removeButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.removeButton.titleLabel.font = [UIFont systemFontOfSize:15.0];
+    self.removeButton.titleLabel.font = [UIFont systemFontOfSize:(isPad ? 16.0 : 15.0)];
     [self.removeButton setTitle:@"Remove Download" forState:UIControlStateNormal];
     [self.removeButton setTitleColor:[UIColor colorWithRed:0.75 green:0.18 blue:0.15 alpha:1.0] forState:UIControlStateNormal];
     [self.removeButton addTarget:self action:@selector(removeButtonTapped) forControlEvents:UIControlEventTouchUpInside];
@@ -143,51 +144,69 @@
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    self.scrollView.frame = self.view.bounds;
-    CGFloat width = self.view.bounds.size.width;
+    CGRect bounds = self.view.bounds;
+    self.scrollView.frame = bounds;
+    BOOL isPad = (UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdiomPad);
+    CGFloat viewWidth = bounds.size.width;
 
-    self.coverView.frame = CGRectMake(20.0, 20.0, 110.0, 165.0);
+    // Keep the detail text in a centred, readable column on iPad (portrait
+    // and landscape) instead of stretching lines across the whole screen.
+    CGFloat columnWidth = MIN(viewWidth, 700.0);
+    CGFloat columnX = floor((viewWidth - columnWidth) / 2.0);
+    CGFloat contentX = columnX + 20.0;
+    CGFloat contentWidth = columnWidth - 40.0;
 
-    CGFloat textX = 20.0 + 110.0 + 16.0;
-    CGFloat textWidth = width - textX - 20.0;
+    CGFloat coverWidth = isPad ? 170.0 : 110.0;
+    CGFloat coverHeight = isPad ? 255.0 : 165.0;
+    self.coverView.frame = CGRectMake(contentX, 20.0, coverWidth, coverHeight);
+
+    CGFloat textX = contentX + coverWidth + (isPad ? 22.0 : 16.0);
+    CGFloat textWidth = contentX + contentWidth - textX;
     CGFloat y = 20.0;
 
     CGFloat titleHeight = [self heightForText:self.titleLabel.text font:self.titleLabel.font width:textWidth];
     self.titleLabel.frame = CGRectMake(textX, y, textWidth, titleHeight);
-    y += titleHeight + 6.0;
+    y += titleHeight + (isPad ? 10.0 : 6.0);
 
     CGFloat authorHeight = [self heightForText:self.authorLabel.text font:self.authorLabel.font width:textWidth];
     self.authorLabel.frame = CGRectMake(textX, y, textWidth, authorHeight);
-    y += authorHeight + 6.0;
+    y += authorHeight + (isPad ? 10.0 : 6.0);
 
-    self.metaLabel.frame = CGRectMake(textX, y, textWidth, 18.0);
-    y += 18.0;
+    self.metaLabel.frame = CGRectMake(textX, y, textWidth, isPad ? 20.0 : 18.0);
+    y += isPad ? 20.0 : 18.0;
 
-    CGFloat bottom = MAX(CGRectGetMaxY(self.coverView.frame), y) + 18.0;
+    CGFloat bottom = MAX(CGRectGetMaxY(self.coverView.frame), y) + (isPad ? 26.0 : 18.0);
 
     NSString *subjects = self.subjectsLabel.text;
-    CGFloat subjectsHeight = [self heightForText:subjects font:self.subjectsLabel.font width:width - 40.0];
-    self.subjectsLabel.frame = CGRectMake(20.0, bottom, width - 40.0, subjectsHeight);
-    bottom += subjectsHeight + (subjectsHeight > 0.0 ? 18.0 : 0.0);
+    CGFloat subjectsHeight = [self heightForText:subjects font:self.subjectsLabel.font width:contentWidth];
+    self.subjectsLabel.frame = CGRectMake(contentX, bottom, contentWidth, subjectsHeight);
+    bottom += subjectsHeight + (subjectsHeight > 0.0 ? (isPad ? 26.0 : 18.0) : 0.0);
 
-    self.mainButton.frame = CGRectMake(20.0, bottom, width - 40.0, 48.0);
+    CGFloat buttonWidth = isPad ? MIN(contentWidth, 420.0) : contentWidth;
+    CGFloat buttonHeight = isPad ? 52.0 : 48.0;
+    CGFloat buttonX = contentX + floor((contentWidth - buttonWidth) / 2.0);
+    self.mainButton.frame = CGRectMake(buttonX, bottom, buttonWidth, buttonHeight);
     bottom = CGRectGetMaxY(self.mainButton.frame) + 12.0;
 
-    CGFloat statusWidth = width - 40.0 - 28.0;
+    CGFloat spinnerReserve = 28.0;
+    CGFloat statusWidth = MIN(contentWidth - spinnerReserve, isPad ? 420.0 : contentWidth - spinnerReserve);
+    CGFloat statusGroupWidth = statusWidth + spinnerReserve;
+    CGFloat statusX = contentX + floor((contentWidth - statusGroupWidth) / 2.0);
     CGFloat statusHeight = [self heightForText:self.statusLabel.text font:self.statusLabel.font width:statusWidth];
     statusHeight = MAX(statusHeight, 20.0);
-    self.statusLabel.frame = CGRectMake(20.0, bottom, statusWidth, statusHeight);
-    self.spinner.center = CGPointMake(width - 36.0, bottom + statusHeight / 2.0);
+    self.statusLabel.frame = CGRectMake(statusX, bottom, statusWidth, statusHeight);
+    self.spinner.center = CGPointMake(statusX + statusWidth + 14.0, bottom + statusHeight / 2.0);
     bottom += statusHeight + 10.0;
 
     if (!self.removeButton.hidden) {
-        self.removeButton.frame = CGRectMake(20.0, bottom, width - 40.0, 36.0);
-        bottom += 36.0 + 4.0;
+        CGFloat removeHeight = isPad ? 40.0 : 36.0;
+        self.removeButton.frame = CGRectMake(buttonX, bottom, buttonWidth, removeHeight);
+        bottom += removeHeight + 4.0;
     } else {
         self.removeButton.frame = CGRectZero;
     }
 
-    self.scrollView.contentSize = CGSizeMake(width, bottom + 24.0);
+    self.scrollView.contentSize = CGSizeMake(viewWidth, bottom + (isPad ? 40.0 : 24.0));
 }
 
 - (void)refreshState {

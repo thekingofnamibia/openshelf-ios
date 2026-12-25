@@ -23,7 +23,7 @@
     self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
-    self.tableView.rowHeight = 68.0;
+    self.tableView.rowHeight = (UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdiomPad) ? 72.0 : 68.0;
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     [self.view addSubview:self.tableView];
 
@@ -44,10 +44,14 @@
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect bounds = self.view.bounds;
-    self.tableView.frame = bounds;
+    // Same centred column as the Search tab on iPad.
+    CGFloat width = MIN(bounds.size.width, 760.0);
+    self.tableView.frame = CGRectMake(floor((bounds.size.width - width) / 2.0), 0.0, width, bounds.size.height);
     CGFloat emptyHeight = 120.0;
-    self.emptyLabel.frame = CGRectMake(30.0, floor(bounds.size.height * 0.38) - emptyHeight / 2.0,
-                                       bounds.size.width - 60.0, emptyHeight);
+    CGFloat emptyWidth = MIN(bounds.size.width - 60.0, 460.0);
+    self.emptyLabel.frame = CGRectMake(floor((bounds.size.width - emptyWidth) / 2.0),
+                                       floor(bounds.size.height * 0.38) - emptyHeight / 2.0,
+                                       emptyWidth, emptyHeight);
 }
 
 - (void)reloadFiles {

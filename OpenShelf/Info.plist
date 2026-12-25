@@ -31,12 +31,22 @@
 	<key>UIDeviceFamily</key>
 	<array>
 		<integer>1</integer>
+		<integer>2</integer>
 	</array>
+	<key>UIRequiresFullScreen</key>
+	<true/>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.books</string>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>CFBundleIconFiles</key>
 	<array>
@@ -56,6 +66,24 @@
 			</array>
 		</dict>
 	</dict>
+	<key>CFBundleIcons~ipad</key>
+	<dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleIconFiles</key>
+			<array>
+				<string>Icon-76</string>
+				<string>Icon-40</string>
+				<string>Icon-29</string>
+			</array>
+		</dict>
+	</dict>
+	<key>CFBundleIconFiles~ipad</key>
+	<array>
+		<string>Icon-76</string>
+		<string>Icon-40</string>
+		<string>Icon-29</string>
+	</array>
 	<key>UILaunchImages</key>
 	<array>
 		<dict>
@@ -117,6 +145,46 @@
 			<string>Portrait</string>
 			<key>UILaunchImageSize</key>
 			<string>{414, 896}</string>
+		</dict>
+		<dict>
+			<key>UILaunchImageMinimumOSVersion</key>
+			<string>10.0</string>
+			<key>UILaunchImageName</key>
+			<string>Launch-768x1024</string>
+			<key>UILaunchImageOrientation</key>
+			<string>Portrait</string>
+			<key>UILaunchImageSize</key>
+			<string>{768, 1024}</string>
+		</dict>
+		<dict>
+			<key>UILaunchImageMinimumOSVersion</key>
+			<string>10.0</string>
+			<key>UILaunchImageName</key>
+			<string>Launch-1024x768</string>
+			<key>UILaunchImageOrientation</key>
+			<string>Landscape</string>
+			<key>UILaunchImageSize</key>
+			<string>{1024, 768}</string>
+		</dict>
+		<dict>
+			<key>UILaunchImageMinimumOSVersion</key>
+			<string>10.0</string>
+			<key>UILaunchImageName</key>
+			<string>Launch-1024x1366</string>
+			<key>UILaunchImageOrientation</key>
+			<string>Portrait</string>
+			<key>UILaunchImageSize</key>
+			<string>{1024, 1366}</string>
+		</dict>
+		<dict>
+			<key>UILaunchImageMinimumOSVersion</key>
+			<string>10.0</string>
+			<key>UILaunchImageName</key>
+			<string>Launch-1366x1024</string>
+			<key>UILaunchImageOrientation</key>
+			<string>Landscape</string>
+			<key>UILaunchImageSize</key>
+			<string>{1366, 1024}</string>
 		</dict>
 	</array>
 </dict>

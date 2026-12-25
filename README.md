@@ -1,8 +1,8 @@
 # Open Shelf — public-domain book downloader for iOS 10
 
-A small native iOS app for legacy (jailbroken) iPhones on iOS 10 and later. It searches
+A small native iOS app for legacy (jailbroken) iPhones and iPads on iOS 10 and later. It searches
 **Project Gutenberg** (through the [Gutendex](https://gutendex.com) JSON API), shows book covers,
-and downloads **EPUB** files to the phone.
+and downloads **EPUB** files to the device.
 
 Every book comes from Project Gutenberg, so every book is in the public domain (free to read,
 copy and share — no account, no payment, no copyright). The app has no Z-Library or other
@@ -21,12 +21,30 @@ copyrighted-book source.
   swipe left to delete.
 - No login. No tracking. No third-party libraries. No analytics.
 
-Downloaded files stay on the phone in the app's `Documents/Books` folder.
+Downloaded files stay on the device in the app's `Documents/Books` folder.
+
+## iPad support
+
+The app is universal and runs **full screen on iPad**, not in iPhone compatibility mode:
+
+- `UIDeviceFamily` lists iPhone and iPad; `UIRequiresFullScreen` is on, so iPadOS 10 does
+  not put the app in Split View or Slide Over.
+- iPad launch images are included for iPad Air (9.7 inch, 768×1024 pt, portrait and
+  landscape) and iPad Pro 12.9 inch.
+- iPad icons are included (`Icon-76.png`, `Icon-76@2x.png`), and iPad supports all four
+  orientations while iPhone stays portrait.
+- On iPad the search results and Library list sit in a centred 760 pt column, and the book
+  screen uses a centred 700 pt column with a larger cover and larger text. This holds in
+  portrait and landscape. iPhone layout is unchanged.
+
+So an iPad Air on iOS 10.3.3 gets the native iPad layout at full screen size, with the same
+app icon and launch image.
 
 ## Requirements
 
-- iPhone on **iOS 10.0 – 12.x** (32-bit armv7 and 64-bit arm64 builds are included).
-  iOS 10 was the last release for 32-bit devices such as the iPhone 5 and 5c.
+- iPhone or iPad on **iOS 10.0 – 12.x** (32-bit armv7 and 64-bit arm64 builds are included).
+  iOS 10 was the last release for 32-bit devices such as the iPhone 5 and 5c; the iPad Air
+  and later iPads use arm64.
 - A **jailbroken** device (to install the unsigned IPA).
 - To build: macOS with Xcode 16.4 + Theos, or GitHub Actions (the included workflow).
 
@@ -43,7 +61,10 @@ Xcode 8.3.3 `iPhoneOS10.3.sdk` from [itsMaz1n/ios-sdk](https://github.com/itsMaz
 builds, and checks:
 - the binary contains both `armv7` and `arm64`;
 - `MinimumOSVersion` is `10.0`;
-- the app icon files are inside the bundle.
+- the app icon files are inside the bundle, including the iPad `Icon-76@2x.png`;
+- the iPad launch images `Launch-768x1024@2x.png` and `Launch-1024x768@2x.png` are inside;
+- `UIDeviceFamily` has both 1 (iPhone) and 2 (iPad);
+- the iPad orientation list and iPad icon keys are in `Info.plist`, and `UIRequiresFullScreen` is true.
 
 Xcode 16.4 is pinned on purpose: Xcode 27 removed `ld-classic`, which legacy 32-bit binaries
 need.
@@ -58,13 +79,13 @@ export THEOS=~/theos
 sh ./build_ipa.sh
 ```
 
-## Install on the jailbroken iPhone
+## Install on the jailbroken iPhone or iPad
 
-1. Copy `OpenShelf.ipa` to the phone (AirDrop, iCloud Drive, email, or `scp`).
+1. Copy `OpenShelf.ipa` to the device (AirDrop, iCloud Drive, email, or `scp`).
 2. Make sure **AppSync Unified** is installed from your package manager (Cydia/Sileo/Zebra).
 3. In **Filza**, tap `OpenShelf.ipa` and choose **Install**, or over SSH run:
    `appinst OpenShelf.ipa`
-4. The app **Open Shelf** appears on the Home Screen with the name Open Shelf.
+4. The app **Open Shelf** appears on the Home Screen.
 
 Alternatively, unzip the IPA and copy `Payload/OpenShelf.app` to `/Applications/` with Filza.
 
@@ -84,8 +105,8 @@ OpenShelf/               app source (Objective-C, UIKit, ARC, no storyboards)
   BookCell.m             result cell with async cover loading
   DownloadStore.m        Documents/Books storage and EPUB check
   Style.h                shared colours
-  Info.plist             bundle metadata, icons, launch images
-  Resources/             generated icon and launch image PNGs
+  Info.plist             bundle metadata, iPad support, icons, launch images
+  Resources/             generated icon and launch image PNGs (iPhone and iPad)
 assets/icon-1024.png     source icon
 scripts/make_assets.py   regenerates icon and launch images with Pillow
 Makefile                 Theos build (iOS 10.0, armv7 + arm64)

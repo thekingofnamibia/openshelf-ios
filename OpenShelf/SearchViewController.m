@@ -37,7 +37,7 @@
     self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
-    self.tableView.rowHeight = 100.0;
+    self.tableView.rowHeight = (UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdiomPad) ? 112.0 : 100.0;
     self.tableView.tableHeaderView = self.searchBar;
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     [self.tableView registerClass:[BookCell class] forCellReuseIdentifier:@"BookCell"];
@@ -60,9 +60,10 @@
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect bounds = self.view.bounds;
-    self.tableView.frame = bounds;
+    // On iPad the list sits in a centred column instead of stretching edge to edge.
+    CGFloat width = MIN(bounds.size.width, 760.0);
+    self.tableView.frame = CGRectMake(floor((bounds.size.width - width) / 2.0), 0.0, width, bounds.size.height);
 
-    CGFloat width = bounds.size.width;
     if (fabs(self.searchBar.frame.size.width - width) > 0.5) {
         CGRect barFrame = self.searchBar.frame;
         barFrame.size.width = width;
@@ -71,8 +72,10 @@
     }
 
     CGFloat emptyHeight = 120.0;
-    self.emptyLabel.frame = CGRectMake(30.0, floor(bounds.size.height * 0.40) - emptyHeight / 2.0,
-                                       width - 60.0, emptyHeight);
+    CGFloat emptyWidth = MIN(bounds.size.width - 60.0, 460.0);
+    self.emptyLabel.frame = CGRectMake(floor((bounds.size.width - emptyWidth) / 2.0),
+                                       floor(bounds.size.height * 0.40) - emptyHeight / 2.0,
+                                       emptyWidth, emptyHeight);
 }
 
 #pragma mark - Search
