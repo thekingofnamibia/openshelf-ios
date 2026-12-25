@@ -19,6 +19,8 @@ OpenShelf_FILES = OpenShelf/main.m \
 	OpenShelf/LibraryViewController.m
 OpenShelf_FRAMEWORKS = UIKit Foundation CoreGraphics
 OpenShelf_CFLAGS = -fobjc-arc -Wall -Wno-deprecated-declarations
+# Clang modules do not work with the old iPhoneOS 10.3 SDK headers.
+OpenShelf_USE_MODULES = 0
 OpenShelf_INSTALL_PATH = /Applications
 OpenShelf_RESOURCE_FILES = \
 	OpenShelf/Info.plist \
