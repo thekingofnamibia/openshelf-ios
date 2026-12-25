@@ -291,7 +291,7 @@ static NSArray<GBBook *> *GBParseGutenbergOPDS(NSData *data, NSURLResponse *resp
         NSString *rel = attributeDict[@"rel"] ?: @"";
         NSString *href = attributeDict[@"href"];
         NSString *type = [attributeDict[@"type"] ?: @"" lowercaseString];
-        if (!href.length) return;
+        if (!href.length || [href hasPrefix:@"data:"]) return;
         BOOL epubType = [type rangeOfString:@"epub"].location != NSNotFound;
         if (epubType && ([rel rangeOfString:@"acquisition"].location != NSNotFound || [rel isEqualToString:@"alternate"])) {
             if (!_epubHref.length || [rel rangeOfString:@"open-access"].location != NSNotFound) _epubHref = href;

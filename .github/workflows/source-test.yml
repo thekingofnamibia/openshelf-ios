@@ -139,7 +139,7 @@ jobs:
                   check(![SourceStore addSourceWithName:@"Bad" urlString:@"not a url" error:&err], @"plain text rejected");
                   check([SourceStore addSourceWithName:@"Mock Catalog" urlString:@"http://127.0.0.1:8791/catalog.xml" error:&err], @"add mock catalog");
                   check(![SourceStore addSourceWithName:@"Dup" urlString:@"http://127.0.0.1:8791/catalog.xml" error:&err], @"duplicate rejected");
-                  check([SourceStore addSourceWithName:@"Gutenberg Template" urlString:@"https://www.gutenberg.org/ebooks/search.opds/?query={query}" error:&err], @"add gutenberg template");
+                  check([SourceStore addSourceWithName:@"Mock Template" urlString:@"http://127.0.0.1:8791/search.xml?q={query}" error:&err], @"add mock template");
                   check([SourceStore addSourceWithName:@"Broken Source" urlString:@"http://127.0.0.1:1/feed.xml" error:&err], @"add broken source");
                   check([SourceStore customSources].count == 3, @"three custom sources stored");
                   printf("stored: %s\n", [[[SourceStore customSources] description] UTF8String]);
@@ -159,7 +159,7 @@ jobs:
                       check([b.coverURLString isEqualToString:@"http://127.0.0.1:8791/covers/featured.jpg"], @"featured relative cover resolved");
                       check(b.source == GBBookSourceCustom, @"featured custom source type");
                   }
-                  check(booksFrom(featured, @"Gutenberg Template").count == 0, @"template source skipped in featured");
+                  check(booksFrom(featured, @"Mock Template").count == 0, @"template source skipped in featured");
 
                   // Search: built-ins + OpenSearch mock + {query} template; broken source must not fail the search.
                   __block NSArray *results = nil; __block NSError *searchError = nil;
@@ -183,16 +183,16 @@ jobs:
                       NSString *fileName = [DownloadStore fileNameForBook:one];
                       check([[DownloadStore titleForFileName:fileName] isEqualToString:@"Mock Book One"], @"mock file title round trip");
                   }
-                  NSArray *templated = booksFrom(results, @"Gutenberg Template");
-                  check(templated.count > 0, @"gutenberg {query} template returns books");
+                  NSArray *templated = booksFrom(results, @"Mock Template");
+                  check(templated.count == 2, @"{query} template returns 2 books");
                   if (templated.count) {
                       GBBook *b = templated[0];
                       printf("template first: %s | %s | %s | epub=%s\n", b.title.UTF8String, b.authors.UTF8String,
                              [b sourceName].UTF8String, b.epubURLString.UTF8String);
                       check(b.epubURLString.length > 0, @"template book has epub link");
                       check(b.source == GBBookSourceCustom, @"template custom source type");
-                      check([[b sourceName] isEqualToString:@"Gutenberg Template"], @"template source name");
-                      check([b.epubURLString rangeOfString:@"gutenberg.org"].location != NSNotFound, @"template epub host");
+                      check([[b sourceName] isEqualToString:@"Mock Template"], @"template source name");
+                      check([b.epubURLString isEqualToString:@"http://127.0.0.1:8791/books/one.epub"], @"template epub link resolved");
                   }
 
                   // Removing the mock source removes its books from search.
@@ -207,8 +207,8 @@ jobs:
                   __block NSArray *after = nil; __block NSError *afterError = nil;
                   runSearch(@"time machine", ^(NSArray<GBBook *> *books, NSString *next, NSError *error) { after = books; afterError = error; });
                   check(afterError == nil && booksFrom(after, @"Mock Catalog").count == 0, @"removed source not in search");
-                  check(booksFrom(after, @"Gutenberg Template").count > 0, @"remaining custom source still in search");
-                  check(after.count + 2 < results.count, @"search smaller after removal");
+                  check(booksFrom(after, @"Mock Template").count == 2, @"remaining custom source still in search");
+                  check(after.count == results.count - 2, @"search smaller by 2 after removal");
 
                   [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"CustomSources"];
                   for (NSString *name in @[@"time machine", @"dickens"]) {
